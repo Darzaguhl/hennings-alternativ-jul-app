@@ -44,7 +44,7 @@ class ImportSetup(TestCase):
             vakt_number=8, min_capacity=5, created_by=self.admin,
         )
         self.prep = self.event.shifts.create(
-            title="Vakt 1.F", date=self.today, start_time=datetime.time(13), end_time=datetime.time(17),
+            title="Vakt 1.F – Pepperkakeby og prepping", date=self.today, start_time=datetime.time(13), end_time=datetime.time(17),
             created_by=self.admin,
         )
         self.client = APIClient()
@@ -167,7 +167,7 @@ class ArrivalsTests(ImportSetup):
         self.assertEqual((eight["title"], eight["expected"], eight["arrived"], eight["min_capacity"]),
                          ("Vakt 8", 2, 1, 5))
         self.assertEqual([(p["name"], p["oppgaver"]) for p in eight["missing"]], [("Anne Berg", ["Oppvask"])])
-        self.assertEqual((data["vakter"][1]["title"], data["vakter"][1]["expected"]), ("Vakt 1.F", 0))
+        self.assertEqual((data["vakter"][1]["title"], data["vakter"][1]["expected"]), ("Vakt 1.F – Pepperkakeby og prepping", 0))
 
     def test_volunteers_cannot_see_it(self):
         self.client.force_authenticate(user=self.other)

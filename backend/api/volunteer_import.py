@@ -173,7 +173,9 @@ class _Vakter:
 
     @staticmethod
     def _short(name):
-        return re.sub(r"^vakt", "", _key(name).replace(" ", ""))
+        # Ours often carry a description: "Vakt 1.F – Pepperkakeby og prepping".
+        name = re.split(r"\s[–-]\s", _key(name))[0]
+        return re.sub(r"^vakt", "", name.replace(" ", ""))
 
     def find(self, name):
         short = self._short(name)
