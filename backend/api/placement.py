@@ -6,7 +6,7 @@ A placement is an Assignment. It can now exist before anyone has arrived, so
 
 from django.db.models import Exists, OuterRef, Q
 
-from .models import Assignment, EventCheckIn, ShiftSignup
+from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
 
 
 def attended(assignments):
@@ -116,3 +116,32 @@ def board(shift, viewer, *, runs_the_door):
         "unplaced": sum(1 for r in people.values() if r["slot"] is None),
         "can_place_anyone": runs_the_door,
     }
+
+
+def overview(event):
+    """How far each vakt has come: people on it, how many are still unplaced,
+    and how many the oppgaver are short of their minimum. Numbers only."""
+    people, placed_people, placed_on_slot = {}, {}, {}
+    for model in (ShiftSignup, EventCheckIn, Assignment):
+        for shift_id, user_id in model.objects.filter(event=event, shift__isnull=False).values_list("shift_id", "user_id"):
+            people.setdefault(shift_id, set()).add(user_id)
+    for shift_id, user_id, slot_id in Assignment.objects.filter(event=event).values_list(
+        "shift_id", "user_id", "oppgave_slot_id"
+    ):
+        placed_people.setdefault(shift_id, set()).add(user_id)
+        placed_on_slot[slot_id] = placed_on_slot.get(slot_id, 0) + 1
+    short = {}
+    for shift_id, slot_id, needed in OppgaveSlot.objects.filter(event=event, min_count__isnull=False).values_list(
+        "shift_id", "pk", "min_count"
+    ):
+        short[shift_id] = short.get(shift_id, 0) + max(needed - placed_on_slot.get(slot_id, 0), 0)
+
+    return [
+        {
+            "shift": shift_id,
+            "people": len(people.get(shift_id, ())),
+            "unplaced": len(people.get(shift_id, set()) - placed_people.get(shift_id, set())),
+            "short": short.get(shift_id, 0),
+        }
+        for shift_id in event.shifts.values_list("pk", flat=True)
+    ]
