@@ -154,7 +154,7 @@ class ShiftSignupTests(TestCase):
 
 
 class AssignmentConstraintTests(TestCase):
-    """The one-vakt-per-day guarantee now lives on Assignment, not signup."""
+    """One placement per vakt, enforced on Assignment, not signup."""
 
     def setUp(self):
         self.organizer = User.objects.create_user(username="organizer", password="pw")
@@ -188,11 +188,17 @@ class AssignmentConstraintTests(TestCase):
         self.hosting_slot = make_slot(self.hosting)
         self.next_day_slot = make_slot(self.next_day)
 
-    def test_second_assignment_same_day_is_rejected_at_db_level(self):
+    def test_second_assignment_on_the_same_vakt_is_rejected_at_db_level(self):
         Assignment.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer, confirmed_by=self.organizer)
+        second = make_slot(self.kitchen, skill_name="Oppvask")
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
-                Assignment.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer, confirmed_by=self.organizer)
+                Assignment.objects.create(oppgave_slot=second, user=self.volunteer, confirmed_by=self.organizer)
+
+    def test_two_vakter_on_one_day_can_each_have_a_placement(self):
+        Assignment.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer, confirmed_by=self.organizer)
+        Assignment.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer, confirmed_by=self.organizer)
+        self.assertEqual(Assignment.objects.filter(user=self.volunteer).count(), 2)
 
     def test_assignments_on_different_days_both_succeed(self):
         Assignment.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer, confirmed_by=self.organizer)
@@ -277,9 +283,9 @@ class EventCheckinResolutionTests(TestCase):
         self.assertEqual(response.data["status"], "pending_pool")
         self.assertFalse(Assignment.objects.exists())
 
-    def test_multiple_candidates_goes_to_pool(self):
+    def test_multiple_candidates_on_one_vakt_goes_to_pool(self):
         ShiftSignup.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer)
-        ShiftSignup.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer)
+        ShiftSignup.objects.create(oppgave_slot=make_slot(self.hosting, skill_name="Oppvask"), user=self.volunteer)
 
         response = self._checkin()
 
@@ -535,7 +541,8 @@ class PoolAndAssignTests(TestCase):
 
     def test_pool_lists_checked_in_unassigned_users_with_suggestion(self):
         ShiftSignup.objects.create(oppgave_slot=self.kitchen_slot, user=self.cook, has_relevant_experience=True)
-        ShiftSignup.objects.create(oppgave_slot=self.hosting_slot, user=self.cook)
+        other = make_slot(self.kitchen, skill_name="Oppvask")
+        ShiftSignup.objects.create(oppgave_slot=other, user=self.cook, has_relevant_experience=True)
         self._self_checkin_as(self.cook)
 
         response = self.admin_client.get(f"/api/events/{self.event.id}/pool/")
@@ -545,7 +552,8 @@ class PoolAndAssignTests(TestCase):
         entry = response.data[0]
         self.assertEqual(entry["user"]["username"], "cook")
         self.assertEqual(len(entry["candidates"]), 2)
-        # experienced + critical should be suggested ahead of the plain hosting slot
+        self.assertEqual(entry["shift"]["id"], self.kitchen.id)
+        # the one with a limit to fill is suggested ahead of the open-ended one
         self.assertEqual(entry["suggested_oppgave_slot"]["id"], self.kitchen_slot.id)
 
     def test_assigned_users_disappear_from_pool(self):
@@ -3467,7 +3475,7 @@ class StandingTests(TestCase):
         if anchor_present:
             EventCheckIn.objects.get_or_create(event=event, user=self.anchor, date=shift.date)
         if showed_up:
-            EventCheckIn.objects.get_or_create(event=event, user=user, date=shift.date)
+            EventCheckIn.objects.get_or_create(user=user, shift=shift, defaults={"event": event, "date": shift.date})
         return shift
 
     def _rate(self, shift, level, user=None, event=None, note=""):
@@ -3589,7 +3597,7 @@ class StandingTests(TestCase):
 
     def test_checking_in_without_signing_up_counts_as_attendance_not_a_no_show(self):
         shift = self._shift()
-        EventCheckIn.objects.create(event=self.event, user=self.volunteer, date=shift.date)
+        EventCheckIn.objects.create(user=self.volunteer, shift=shift)
 
         row = self._row()
         self.assertEqual((row["walk_ins"], row["attended"], row["no_shows"]), (1, 0, 0))
@@ -3741,7 +3749,7 @@ class AttendanceTests(TestCase):
         ShiftSignup.objects.create(oppgave_slot=slot, user=self.kari)
         ShiftSignup.objects.create(oppgave_slot=slot, user=self.ola)
         Assignment.objects.create(oppgave_slot=slot, user=self.kari, confirmed_by=self.admin)
-        EventCheckIn.objects.create(event=self.event, user=self.kari, date=shift.date)
+        EventCheckIn.objects.create(user=self.kari, shift=shift)
 
         response = self._get()
 
@@ -3809,7 +3817,7 @@ class AttendanceTests(TestCase):
         shift, slot = self._day(days_ago)
         ShiftSignup.objects.create(oppgave_slot=slot, user=self.kari)
         ShiftSignup.objects.create(oppgave_slot=slot, user=self.ola)
-        EventCheckIn.objects.create(event=self.event, user=self.ola, date=shift.date)
+        EventCheckIn.objects.create(user=self.ola, shift=shift)
         return shift
 
     def _excuse(self, body, as_user=None, method="post"):
@@ -5538,7 +5546,7 @@ class HvaSomHelstRuleTests(SignupRuleBase):
         self.assertTrue(Assignment.objects.exists())
 
     def _pool(self):
-        EventCheckIn.objects.get_or_create(event=self.event, user=self.volunteer, date=self.shifts[0].date)
+        EventCheckIn.objects.get_or_create(user=self.volunteer, shift=self.shifts[0])
         self.client.force_authenticate(user=self.admin)
         response = self.client.get(f"/api/events/{self.event.id}/pool/?date={self.shifts[0].date.isoformat()}")
         self.assertEqual(response.status_code, 200)
@@ -5576,7 +5584,7 @@ class HvaSomHelstRuleTests(SignupRuleBase):
     def test_they_can_be_assigned_to_an_oppgave_they_did_not_sign_up_for(self):
         kitchen = self.slot(1, "Kjøkken")
         ShiftSignup.objects.create(oppgave_slot=self.flex(1), user=self.volunteer)
-        EventCheckIn.objects.create(event=self.event, user=self.volunteer, date=self.shifts[0].date)
+        EventCheckIn.objects.create(user=self.volunteer, shift=self.shifts[0])
         self.client.force_authenticate(user=self.admin)
 
         response = self.client.post(

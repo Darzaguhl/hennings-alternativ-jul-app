@@ -16,6 +16,9 @@ interface Candidate {
 }
 
 interface PoolEntry {
+  // One entry per check-in: a person can wait for two vakter.
+  id: number;
+  shift: { id: number; title: string } | null;
   user: UserSummary;
   checked_in_at: string;
   wishes?: string[];
@@ -61,8 +64,8 @@ export default function PoolSection({ eventId, leaderOnly }: { eventId: number; 
   );
 
   const assign = useCallback(
-    async (userId: number, slotId: number) => {
-      setBusy(`${userId}-${slotId}`);
+    async (userId: number, slotId: number, entryId: number) => {
+      setBusy(`${entryId}-${slotId}`);
       try {
         const response = await apiFetch(`/api/events/${eventId}/assign/`, {
           method: "POST",
@@ -106,10 +109,12 @@ export default function PoolSection({ eventId, leaderOnly }: { eventId: number; 
           const slots = assignable(entry, leaderOnly);
           const experience = entry.candidates.find((c) => c.shift.is_critical);
           return (
-            <Card key={entry.user.id}>
+            <Card key={entry.id}>
               <View>
                 <Text style={text.strong}>{displayName(entry.user)}</Text>
-                <Text style={text.muted}>Sjekket inn kl. {clock(entry.checked_in_at)}</Text>
+                <Text style={text.muted}>
+                  {entry.shift ? `${entry.shift.title} · ` : ""}Sjekket inn kl. {clock(entry.checked_in_at)}
+                </Text>
               </View>
               {experience ? (
                 <Badge
@@ -140,8 +145,8 @@ export default function PoolSection({ eventId, leaderOnly }: { eventId: number; 
                         label={isFull(slot) ? "Full" : "Tildel"}
                         variant={suggested ? "primary" : "secondary"}
                         disabled={isFull(slot)}
-                        busy={busy === `${entry.user.id}-${slot.id}`}
-                        onPress={() => assign(entry.user.id, slot.id)}
+                        busy={busy === `${entry.id}-${slot.id}`}
+                        onPress={() => assign(entry.user.id, slot.id, entry.id)}
                       />
                     </View>
                   );

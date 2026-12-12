@@ -29,7 +29,7 @@ interface CheckinResult {
 const describeResult = (result: CheckinResult) => {
   if (result.status === "assigned") return `Sjekket inn og tildelt ${result.shift?.title ?? "en vakt"}.`;
   if (result.status === "already_assigned") return `Allerede sjekket inn og tildelt ${result.shift?.title ?? "en vakt"}.`;
-  return "Sjekket inn. Venter i poolen på en oppgave.";
+  return `Sjekket inn${result.shift ? ` til ${result.shift.title}` : ""}. Venter i poolen på en oppgave.`;
 };
 
 // "self": a volunteer checking themselves in (the I dag screen).
@@ -40,6 +40,7 @@ export default function CheckinSection({
   eventCode,
   checkinMode,
   checkedInAt,
+  vakt,
   onResolved,
 }: {
   mode: "self" | "staff";
@@ -47,6 +48,8 @@ export default function CheckinSection({
   eventCode?: string;
   checkinMode: "personal_qr" | "event_qr";
   checkedInAt?: string | null;
+  /** The vakt the check-in is for, when the viewer has one now. */
+  vakt?: string;
   onResolved?: () => void;
 }) {
   const { apiFetch } = useAuth();
@@ -235,10 +238,10 @@ export default function CheckinSection({
     <Card>
       <Text style={text.label}>INNSJEKK</Text>
       {checkedInAt ? (
-        <Badge tone="success" label={`Sjekket inn kl. ${clock(checkedInAt)}`} />
+        <Badge tone="success" label={`Sjekket inn${vakt ? ` til ${vakt}` : ""} kl. ${clock(checkedInAt)}`} />
       ) : (
         <>
-          <Text style={text.strong}>Ikke sjekket inn</Text>
+          <Text style={text.strong}>Ikke sjekket inn{vakt ? ` til ${vakt}` : ""}</Text>
           {checkinMode === "event_qr" ? (
             <>
               <Text style={text.muted}>Skann koden ved inngangen når du kommer.</Text>

@@ -649,21 +649,38 @@ class InventoryItem(models.Model):
 
 
 class EventCheckIn(models.Model):
-    """Marks that a user has physically arrived at the event today.
+    """Marks that a user turned up for one vakt. Attendance is per vakt.
 
     Deliberately decoupled from any specific oppgave: arriving puts a
-    volunteer "in the pool" for today. It is only paired with an Assignment
-    once one has been resolved (automatically or by an admin).
+    volunteer "in the pool" for that vakt. It is only paired with an Assignment
+    once one has been resolved (automatically or by an admin). shift is empty
+    only for someone who turned up on a day with no vakt to put them on.
     """
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="arrivals")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="event_arrivals")
+    shift = models.ForeignKey("Shift", on_delete=models.CASCADE, null=True, blank=True, related_name="arrivals")
     date = models.DateField()
     checked_in_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("event", "user", "date")
         ordering = ["-checked_in_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "shift"], condition=models.Q(shift__isnull=False), name="one_checkin_per_vakt"
+            ),
+            models.UniqueConstraint(
+                fields=["event", "user", "date"],
+                condition=models.Q(shift__isnull=True),
+                name="one_checkin_per_day_without_vakt",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.shift_id:
+            self.event = self.shift.event
+            self.date = self.shift.date
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.user} arrived @ {self.event} ({self.date})"
@@ -671,12 +688,11 @@ class EventCheckIn(models.Model):
 
 class Assignment(models.Model):
     """The final, admin-confirmed placement of a user onto one oppgave slot
-    for the day — as opposed to ShiftSignup, which is just a candidate.
+    on one vakt — as opposed to ShiftSignup, which is just a candidate.
 
-    event/date are denormalized from oppgave_slot's shift so the DB
-    enforces at most one confirmed placement per user per event per day,
-    even though a user may have shortlisted (ShiftSignup'd) several
-    oppgaver that day.
+    shift is denormalized from oppgave_slot so the DB enforces at most one
+    confirmed placement per user per vakt, even though a user may have
+    shortlisted (ShiftSignup'd) several oppgaver on it.
     """
 
     oppgave_slot = models.ForeignKey(OppgaveSlot, on_delete=models.CASCADE, related_name="assignments")
@@ -693,7 +709,7 @@ class Assignment(models.Model):
     confirmed_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        unique_together = ("event", "user", "date")
+        unique_together = ("user", "shift")
         ordering = ["-confirmed_at"]
 
     def save(self, *args, **kwargs):
@@ -836,7 +852,7 @@ class StandingOverride(models.Model):
 class AbsenceExcuse(models.Model):
     """An admin's decision that one specific absence shouldn't count against
     someone -- a late sick call, a family emergency -- recorded per person
-    per day. Avmelding in time already removes the signup, so this is for
+    per vakt (without a shift it covers the whole day). Avmelding in time already removes the signup, so this is for
     the cases that came too late (or never made it into the system).
 
     An excused absence is neither a no-show nor attendance: it simply drops
@@ -847,6 +863,7 @@ class AbsenceExcuse(models.Model):
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="absence_excuses")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="absence_excuses")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, null=True, blank=True, related_name="absence_excuses")
     date = models.DateField()
     note = models.CharField(max_length=300, blank=True)
     excused_by = models.ForeignKey(
@@ -856,7 +873,14 @@ class AbsenceExcuse(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["event", "user", "date"], name="unique_absence_excuse_per_day"),
+            models.UniqueConstraint(
+                fields=["user", "shift"], condition=models.Q(shift__isnull=False), name="unique_absence_excuse_per_vakt"
+            ),
+            models.UniqueConstraint(
+                fields=["event", "user", "date"],
+                condition=models.Q(shift__isnull=True),
+                name="unique_absence_excuse_per_day",
+            ),
         ]
 
     def __str__(self) -> str:

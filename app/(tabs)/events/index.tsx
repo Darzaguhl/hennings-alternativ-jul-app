@@ -72,6 +72,7 @@ export default function TodayScreen() {
             eventCode={event.code}
             checkinMode={event.checkin_mode ?? "event_qr"}
             checkedInAt={schedule.checked_in_at}
+            vakt={schedule.current_shift?.title}
             onResolved={load}
           />
 
@@ -84,7 +85,7 @@ export default function TodayScreen() {
               </Text>
             </Card>
           ))}
-          {schedule.checked_in_at && assignedToday.length === 0 && (
+          {schedule.checked_in_at && !assignedToday.some((a) => a.shift === schedule.current_shift?.id) && (
             <Card>
               <Text style={text.label}>DIN OPPGAVE I DAG</Text>
               <Text style={text.strong}>Venter på oppgave</Text>

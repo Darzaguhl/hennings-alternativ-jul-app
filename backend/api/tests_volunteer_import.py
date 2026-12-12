@@ -159,7 +159,7 @@ class ArrivalsTests(ImportSetup):
         )
         ShiftSignup.objects.create(oppgave_slot=self.slot, user=self.volunteer)
         ShiftSignup.objects.create(oppgave_slot=self.slot, user=self.other)
-        EventCheckIn.objects.create(event=self.event, user=self.volunteer, date=self.today)
+        EventCheckIn.objects.create(user=self.volunteer, shift=self.eight)
 
     def test_shows_expected_arrived_and_missing_per_vakt(self):
         data = self.client.get(f"/api/events/{self.event.id}/arrivals/").data

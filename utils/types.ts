@@ -47,6 +47,9 @@ export interface ScheduleEntry {
 
 export interface Schedule {
   date: string;
+  // The vakt a check-in is for right now, and when it was done (attendance is
+  // per vakt).
+  current_shift: { id: number; title: string } | null;
   checked_in_at: string | null;
   signups: ScheduleEntry[];
   assignments: ScheduleEntry[];
