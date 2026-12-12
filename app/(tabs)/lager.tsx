@@ -10,6 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { useRouter } from "expo-router";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
 import { useAuth } from "../AuthContext";
 
@@ -32,7 +34,7 @@ interface IdentifySuggestion {
 // "success": confirmation, with a clear way to log another right away.
 type Step = "camera" | "analyzing" | "form" | "saving" | "success";
 
-export default function LagerScreen() {
+function LagerFlow() {
   const { apiFetch } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
   const [facing] = useState<CameraType>("back");
@@ -248,6 +250,24 @@ export default function LagerScreen() {
         <Text style={styles.secondaryButtonText}>Avbryt / ta nytt bilde</Text>
       </TouchableOpacity>
     </ScrollView>
+  );
+}
+
+// The registration flow under a way back, clear of the floating tab bar.
+export default function LagerScreen() {
+  const router = useRouter();
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background, paddingBottom: 92 }} edges={["top"]}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        style={{ paddingHorizontal: 20, paddingVertical: 10 }}
+        onPress={() => (router.canGoBack() ? router.back() : router.replace("/events"))}
+      >
+        <Text style={{ color: theme.primary, fontSize: 15, fontWeight: "600" }}>‹ Tilbake</Text>
+      </TouchableOpacity>
+      <LagerFlow />
+    </SafeAreaView>
   );
 }
 

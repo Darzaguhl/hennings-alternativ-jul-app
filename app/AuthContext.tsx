@@ -13,7 +13,9 @@ import React, {
 
 const ACCESS_TOKEN_KEY = "accessToken";
 const REFRESH_TOKEN_KEY = "refreshToken";
-const API_BASE_URL = "https://hennings-alternativ-jul-api-preprod.onrender.com";
+// EXPO_PUBLIC_API_BASE_URL points the app at another backend, e.g. a local one.
+const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL || "https://hennings-alternativ-jul-api-preprod.onrender.com";
 
 // Session tokens used to sit in plain AsyncStorage -- readable in the clear
 // by anyone with file-level access to the device (a lost/unlocked phone, a

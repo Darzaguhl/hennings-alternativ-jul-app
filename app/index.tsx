@@ -15,7 +15,7 @@ export default function SplashScreen() {
       if (token) {
         router.replace("/events");
       } else {
-        router.replace("login");
+        router.replace("/login");
       }
     }, 800);
 
