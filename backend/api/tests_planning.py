@@ -161,3 +161,24 @@ class PlannedIsNotAttendedTests(PlanningBase):
         response = self.client.post(f"/api/oppgave-slots/{self.other_now.id}/withdraw/")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Assignment.objects.filter(user=self.kari, shift=self.now).exists())
+
+
+class OverviewTests(PlanningBase):
+    def overview(self, who):
+        self.client.force_authenticate(user=who)
+        return self.client.get(f"/api/events/{self.event.id}/planning/")
+
+    def row(self):
+        return next(r for r in self.overview(self.admin).data if r["shift"] == self.shift.id)
+
+    def test_counts_fall_as_people_are_placed(self):
+        self.assertEqual(self.row(), {"shift": self.shift.id, "people": 2, "unplaced": 2, "short": 1})
+        self.place(self.admin, [self.ola], self.hosting)
+        self.assertEqual((self.row()["unplaced"], self.row()["short"]), (1, 1))
+        self.place(self.admin, [self.kari], self.kitchen)
+        self.assertEqual((self.row()["unplaced"], self.row()["short"]), (0, 0))
+
+    def test_leaders_and_door_staff_may_see_it_volunteers_may_not(self):
+        self.assertEqual(self.overview(self.leader).status_code, 200)
+        self.assertEqual(self.overview(self.door).status_code, 200)
+        self.assertEqual(self.overview(self.stranger).status_code, 403)

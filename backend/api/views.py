@@ -15,7 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .checkin import choose_vakt, running_or_today
-from .placement import attended, board
+from .placement import attended, board, overview
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
@@ -976,6 +976,14 @@ class EventViewSet(viewsets.ModelViewSet):
             )
         result = _resolve_checkin(event, request.user, performed_by=request.user)
         return _checkin_response(request.user, result, request)
+
+    @action(detail=True, methods=["get"], url_path="planning")
+    def planning(self, request, pk=None):
+        """Every vakt's progress, for the planning page's overview."""
+        event = self.get_object()
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(overview(event))
 
     @action(detail=True, methods=["get"], url_path="pool")
     def pool(self, request, pk=None):
