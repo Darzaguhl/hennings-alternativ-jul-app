@@ -26,15 +26,21 @@ def send_invite_email(invite) -> bool:
         logger.info("RESEND_API_KEY not set; skipping invite email. Link: %s", accept_url)
         return True
 
-    role_label = dict(Membership.ROLE_CHOICES).get(invite.role, invite.role)
+    # The role names in the model are English; the email is Norwegian, and
+    # door check-in is an access rather than a role you are "invited as".
+    invited = {
+        Membership.ROLE_OWNER: "som eier",
+        Membership.ROLE_ADMIN: "som admin",
+        Membership.ROLE_CHECKIN_STAFF: "til innsjekk i døra",
+    }[invite.role]
     payload = {
         "from": settings.RESEND_FROM_EMAIL,
         "to": [invite.email],
-        "subject": f"Du er invitert som {role_label} — {invite.event.title}",
+        "subject": f"Du er invitert {invited} — {invite.event.title}",
         "html": (
             f"<p>Hei!</p>"
-            f"<p>{invite.invited_by.email} har invitert deg som <strong>{role_label}</strong> "
-            f"for {invite.event.title} på Hennings Alternativ Jul.</p>"
+            f"<p>{invite.invited_by.email} har invitert deg <strong>{invited}</strong> "
+            f"for {invite.event.title}.</p>"
             f'<p><a href="{accept_url}">Sett opp kontoen din</a></p>'
             f"<p>Lenken er gyldig i 7 dager.</p>"
         ),
