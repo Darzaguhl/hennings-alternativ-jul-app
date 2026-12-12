@@ -23,6 +23,7 @@ from .models import (
     Skill,
     X1Signup,
 )
+from .privacy import can_see, sees_everyone
 
 User = get_user_model()
 
@@ -44,6 +45,21 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = ["id", "username", "email", "first_name", "last_name", "experience_notes"]
 
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        request = self.context.get("request")
+        # Anonymous requests only ever serialise the account they just made or
+        # signed in to (register, social login).
+        if request is None or not request.user.is_authenticated:
+            return data
+        if obj.pk in self.context.get("reveal", ()) or can_see(request, obj.pk):
+            return data
+        # Name only. The keys stay, so clients don't have to cope without them.
+        for key in data:
+            if key not in ("id", "first_name", "last_name"):
+                data[key] = ""
+        return data
+
 
 class MeSerializer(UserSerializer):
     """UserSerializer plus contact details a volunteer submitted at signup
@@ -63,6 +79,14 @@ class MeSerializer(UserSerializer):
 
     class Meta(UserSerializer.Meta):
         fields = UserSerializer.Meta.fields + ["phone", "address", "birthdate", "about", "participation_years"]
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        request = self.context.get("request")
+        # A leader needs to reach their team, not know where they live.
+        if request is not None and request.user.is_authenticated and request.user != obj and not sees_everyone(request):
+            data.update(address="", birthdate=None, about="", participation_years=[])
+        return data
 
     def get_participation_years(self, obj):
         years = {a.event.year_label for a in obj.assignments.select_related("event")}
@@ -419,7 +443,7 @@ class QRCodeSerializer(serializers.ModelSerializer):
 
 class ShiftSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
-    participants = UserSerializer(many=True, read_only=True)
+    participants = serializers.SerializerMethodField()
     signup_count = serializers.IntegerField(read_only=True)
     assigned_count = serializers.IntegerField(read_only=True)
     is_full = serializers.BooleanField(read_only=True)
@@ -450,6 +474,14 @@ class ShiftSerializer(serializers.ModelSerializer):
             "is_full",
         ]
         read_only_fields = ["created_by"]
+
+    def get_participants(self, obj):
+        # Who has signed up is itself private: list only those the viewer may see.
+        request = self.context.get("request")
+        people = obj.participants.all()
+        if request is not None:
+            people = [p for p in people if can_see(request, p.pk)]
+        return UserSerializer(people, many=True, context=self.context).data
 
     def get_is_led_by_viewer(self, obj):
         request = self.context.get("request")
@@ -495,7 +527,13 @@ class InventoryItemSerializer(serializers.ModelSerializer):
     lookup in the admin dashboard and the app."""
 
     category_name = serializers.CharField(source="category.name", read_only=True)
-    logged_by_email = serializers.CharField(source="logged_by.email", read_only=True, default=None)
+    logged_by_email = serializers.SerializerMethodField()
+
+    def get_logged_by_email(self, obj):
+        request = self.context.get("request")
+        if not obj.logged_by or (request is not None and not can_see(request, obj.logged_by_id)):
+            return None
+        return obj.logged_by.email
 
     class Meta:
         model = InventoryItem

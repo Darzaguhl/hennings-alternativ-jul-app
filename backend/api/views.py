@@ -14,6 +14,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .privacy import sees_everyone, visible_ids
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_invite_email, send_password_setup_email
@@ -348,24 +349,6 @@ def _is_any_event_admin(user) -> bool:
     return Membership.objects.filter(user=user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]).exists()
 
 
-def _can_view_roster(user) -> bool:
-    """Who can browse the full volunteer list (UserViewSet list/retrieve)
-    rather than just their own /me. Broader than _is_any_event_admin --
-    check-in staff and oppgave leaders legitimately need to look someone
-    up (manual check-in, coordinating their team), not just owners/admins
-    -- mirroring the admin dashboard's own canSeePool/canSeeInnsjekk gates
-    (Layout.tsx), so the backend enforces exactly what the UI already
-    implies rather than a stricter or looser rule."""
-
-    if not user.is_authenticated:
-        return False
-    if _is_any_event_admin(user):
-        return True
-    if Membership.objects.filter(user=user, role=Membership.ROLE_CHECKIN_STAFF).exists():
-        return True
-    return OppgaveSlot.objects.filter(leaders=user).exists()
-
-
 def _revoke_all_sessions_for(user) -> None:
     """Force a person's existing app/dashboard sessions to stop working,
     rather than leaving them valid until they happen to expire on their
@@ -525,16 +508,12 @@ class UserViewSet(viewsets.ModelViewSet):
         return UserSerializer
 
     def get_queryset(self):
-        # list/retrieve used to be readable by anyone authenticated --
-        # every volunteer's email and experience_notes, not just people
-        # you happen to share a shift with. perform_update/perform_destroy
-        # already restricted writes to "your own account"; this closes the
-        # matching gap on reads. Non-staff callers just see themselves,
-        # rather than a 403, so /api/users/<own id>/ keeps working as a
-        # /me equivalent.
+        # Who sees whom is decided in privacy.py: everyone for admins and
+        # check-in staff, their own team for leaders, otherwise only yourself.
+        # Filtering (rather than refusing) keeps /api/users/<own id>/ working.
         queryset = super().get_queryset()
-        if self.action in ("list", "retrieve") and not _can_view_roster(self.request.user):
-            return queryset.filter(pk=self.request.user.pk)
+        if self.action in ("list", "retrieve") and not sees_everyone(self.request):
+            return queryset.filter(pk__in=visible_ids(self.request))
         return queryset
 
     def perform_update(self, serializer):
@@ -948,6 +927,7 @@ class EventViewSet(viewsets.ModelViewSet):
             .order_by("checked_in_at")
         )
 
+        runs_the_door = event.is_checkin_staff(request.user)
         entries = []
         for arrival in arrivals:
             candidates = list(
@@ -964,15 +944,21 @@ class EventViewSet(viewsets.ModelViewSet):
                 .select_related("shift", "skill")
                 .prefetch_related("leaders")
             )
+            if not runs_the_door and not any(
+                slot.is_led_by(request.user) for slot in [c.oppgave_slot for c in ranked] + list(open_slots)
+            ):
+                continue
             suggestion = ranked[0].oppgave_slot if ranked else None
             if suggestion is not None and suggestion.skill.is_flexible:
                 suggestion = next((slot for slot in open_slots if _has_room(slot)), suggestion)
+            # Someone waiting to be placed is shown in full to whoever can place them.
+            context = {"request": request, "reveal": {arrival.user_id}}
             entries.append(
                 {
-                    "user": UserSerializer(arrival.user, context={"request": request}).data,
+                    "user": UserSerializer(arrival.user, context=context).data,
                     "checked_in_at": arrival.checked_in_at,
                     "wishes": [s.name for s in arrival.user.skills.all() if not s.is_flexible],
-                    "candidates": ShiftSignupSerializer(ranked, many=True, context={"request": request}).data,
+                    "candidates": ShiftSignupSerializer(ranked, many=True, context=context).data,
                     "open_slots": OppgaveSlotSerializer(open_slots, many=True, context={"request": request}).data,
                     "suggested_oppgave_slot": (
                         OppgaveSlotSerializer(suggestion, context={"request": request}).data if suggestion else None
@@ -984,7 +970,7 @@ class EventViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="assign")
     def assign(self, request, pk=None):
-        """Admin or the target oppgave's leader confirms a specific
+        """Check-in staff (admins included) or the target oppgave's leader confirms a specific
         oppgave slot for a checked-in, unassigned volunteer — the final
         step out of the pool."""
 
@@ -999,9 +985,9 @@ class EventViewSet(viewsets.ModelViewSet):
         oppgave_slot = get_object_or_404(OppgaveSlot, pk=oppgave_slot_id, event=event)
         shift = oppgave_slot.shift
 
-        if not (event.is_admin(request.user) or oppgave_slot.is_led_by(request.user)):
+        if not (event.is_checkin_staff(request.user) or oppgave_slot.is_led_by(request.user)):
             return Response(
-                {"detail": "Only an admin or this oppgave's leader can assign it."},
+                {"detail": "Only check-in staff or this oppgave's leader can assign it."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
