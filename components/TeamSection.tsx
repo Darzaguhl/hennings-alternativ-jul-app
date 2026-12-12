@@ -60,7 +60,7 @@ const todayIso = () => {
 };
 
 /**
- * A leader's own team, per vakt they lead, with a "Fremhev" button for
+ * A leader's own team, per vakt where they lead an oppgave, with a "Fremhev" button for
  * someone who could take on more responsibility. Renders nothing at all
  * for anyone who doesn't lead a vakt, so it can sit on the event screen
  * for everyone without cluttering non-leaders' view.
@@ -260,7 +260,7 @@ export default function TeamSection({ eventId }: { eventId: number }) {
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Mitt team</Text>
+        <Text style={styles.sectionTitle}>Oppgavene du leder</Text>
         <TouchableOpacity onPress={load}>
           <Text style={styles.refreshText}>Oppdater</Text>
         </TouchableOpacity>

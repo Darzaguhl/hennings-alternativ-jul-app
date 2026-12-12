@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
+import { useRouter } from "expo-router";
 import {
   ActivityIndicator,
   Alert,
@@ -13,33 +14,43 @@ import {
 import QRCode from "react-native-qrcode-svg";
 import { theme } from "../constants/theme";
 import { useAuth } from "../app/AuthContext";
-import type { Shift } from "./VakterSection";
+import { clock, errorMessage } from "../utils/format";
+import type { Shift } from "../utils/types";
+import { Badge, Button, Card, text } from "./ui/kit";
 
 type CheckinStatus = "assigned" | "already_assigned" | "pending_pool";
 
 interface CheckinResult {
   status: CheckinStatus;
-  message?: string;
   shift?: Shift;
-  candidates?: Shift[];
+  candidates?: { id: number; oppgave_slot: { shift_title: string; skill_name: string } }[];
 }
 
-const describeResult = (result: CheckinResult) => result.message ?? "Checked in.";
+const describeResult = (result: CheckinResult) => {
+  if (result.status === "assigned") return `Sjekket inn og tildelt ${result.shift?.title ?? "en vakt"}.`;
+  if (result.status === "already_assigned") return `Allerede sjekket inn og tildelt ${result.shift?.title ?? "en vakt"}.`;
+  return "Sjekket inn. Venter i poolen på en oppgave.";
+};
 
+// "self": a volunteer checking themselves in (the I dag screen).
+// "staff": showing the event code or scanning volunteers (the Drift screen).
 export default function CheckinSection({
+  mode,
   eventId,
   eventCode,
   checkinMode,
-  isCheckinStaff,
+  checkedInAt,
   onResolved,
 }: {
+  mode: "self" | "staff";
   eventId: number;
   eventCode?: string;
   checkinMode: "personal_qr" | "event_qr";
-  isCheckinStaff: boolean;
+  checkedInAt?: string | null;
   onResolved?: () => void;
 }) {
   const { apiFetch } = useAuth();
+  const router = useRouter();
 
   const [displayModalVisible, setDisplayModalVisible] = useState(false);
   const [scanModalVisible, setScanModalVisible] = useState(false);
@@ -85,7 +96,7 @@ export default function CheckinSection({
     const response = await apiFetch(`/api/events/${eventId}/self-checkin/`, { method: "POST" });
     const body = await response.json().catch(() => ({}));
     if (!response.ok && response.status !== 202) {
-      throw new Error(body?.detail ?? "Unable to check in.");
+      throw new Error(errorMessage(body, "Kunne ikke sjekke inn."));
     }
     return body as CheckinResult;
   }, [apiFetch, eventId]);
@@ -99,7 +110,7 @@ export default function CheckinSection({
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok && response.status !== 202) {
-        throw new Error(body?.detail ?? "Could not process this QR code.");
+        throw new Error(errorMessage(body, "Kunne ikke lese QR-koden."));
       }
       return body as CheckinResult;
     },
@@ -114,7 +125,7 @@ export default function CheckinSection({
 
       if (scanPurpose === "self" && eventCode && trimmed !== eventCode) {
         setLastScannedCode(trimmed);
-        Alert.alert("Wrong code", "That doesn't look like this event's check-in code. Ask an organizer where it's displayed.");
+        Alert.alert("Feil kode", "Dette er ikke innsjekkingskoden for arrangementet. Spør en ansvarlig hvor den henger.");
         return;
       }
 
@@ -126,7 +137,7 @@ export default function CheckinSection({
         onResolved?.();
       } catch (err: any) {
         console.error("Error processing check-in scan", err);
-        Alert.alert("Error", err?.message ?? "Failed to process QR code.");
+        Alert.alert("Feil", err?.message ?? "Kunne ikke behandle QR-koden.");
       } finally {
         setScanLoading(false);
       }
@@ -139,14 +150,14 @@ export default function CheckinSection({
       <SafeAreaView style={styles.scanSafeArea}>
         <View style={styles.scanHeader}>
           <TouchableOpacity onPress={closeScanModal} style={styles.scanHeaderButton}>
-            <Text style={styles.scanHeaderButtonText}>Close</Text>
+            <Text style={styles.scanHeaderButtonText}>Lukk</Text>
           </TouchableOpacity>
-          <Text style={styles.scanHeaderTitle}>Check In</Text>
+          <Text style={styles.scanHeaderTitle}>Sjekk inn</Text>
           <TouchableOpacity
             onPress={() => setFacing((current) => (current === "back" ? "front" : "back"))}
             style={styles.scanHeaderButton}
           >
-            <Text style={styles.scanHeaderButtonText}>Flip</Text>
+            <Text style={styles.scanHeaderButtonText}>Snu</Text>
           </TouchableOpacity>
         </View>
 
@@ -154,7 +165,7 @@ export default function CheckinSection({
           <CameraView style={styles.camera} facing={facing} onBarcodeScanned={handleBarCodeScanned} />
         ) : (
           <View style={styles.centered}>
-            <Text style={styles.helperText}>Camera permission is required to scan QR codes.</Text>
+            <Text style={styles.helperText}>Appen trenger tilgang til kameraet for å skanne QR-koder.</Text>
           </View>
         )}
 
@@ -165,11 +176,12 @@ export default function CheckinSection({
               <Text style={styles.resultText}>{describeResult(scanResult)}</Text>
               {scanResult.status === "pending_pool" && scanResult.candidates?.length ? (
                 <Text style={styles.helperText}>
-                  Candidates: {scanResult.candidates.map((c) => c.title).join(", ")} — resolve in the Pool section.
+                  Påmeldt:{" "}
+                  {scanResult.candidates.map((c) => `${c.oppgave_slot.shift_title} – ${c.oppgave_slot.skill_name}`).join(", ")}
                 </Text>
               ) : null}
               <TouchableOpacity onPress={resetScanState} style={styles.scanAgainButton}>
-                <Text style={styles.scanAgainButtonText}>Scan Again</Text>
+                <Text style={styles.scanAgainButtonText}>Skann neste</Text>
               </TouchableOpacity>
             </>
           )}
@@ -178,89 +190,77 @@ export default function CheckinSection({
     </Modal>
   );
 
-  if (checkinMode === "event_qr") {
-    return (
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Check-in</Text>
-        <Text style={styles.helperText}>
-          Scan the event's check-in code (displayed by an organizer) to check yourself in — no admin scanning needed.
-        </Text>
-        <TouchableOpacity style={styles.primaryButton} onPress={() => openScanModal("self")}>
-          <Text style={styles.primaryButtonText}>Scan to check in</Text>
-        </TouchableOpacity>
-        {isCheckinStaff && eventCode && (
-          <TouchableOpacity style={styles.secondaryButton} onPress={() => setDisplayModalVisible(true)}>
-            <Text style={styles.secondaryButtonText}>Show check-in code</Text>
-          </TouchableOpacity>
-        )}
-        {scanModal}
-        {isCheckinStaff && eventCode && (
-          <Modal
-            visible={displayModalVisible}
-            animationType="slide"
-            transparent
-            onRequestClose={() => setDisplayModalVisible(false)}
-          >
-            <View style={styles.displayOverlay}>
-              <View style={styles.displayCard}>
-                <Text style={styles.displayTitle}>Show this to volunteers</Text>
-                <View style={styles.displayQrWrapper}>
-                  <QRCode value={eventCode} size={220} color={theme.primaryDark} />
-                </View>
-                <Text style={styles.helperText}>
-                  Display this on a screen or printed poster at the entrance — volunteers scan it with the app to
-                  check themselves in.
-                </Text>
-                <TouchableOpacity style={styles.primaryButton} onPress={() => setDisplayModalVisible(false)}>
-                  <Text style={styles.primaryButtonText}>Done</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </Modal>
-        )}
+  const codeModal = eventCode ? (
+    <Modal
+      visible={displayModalVisible}
+      animationType="slide"
+      transparent
+      onRequestClose={() => setDisplayModalVisible(false)}
+    >
+      <View style={styles.displayOverlay}>
+        <View style={styles.displayCard}>
+          <Text style={text.heading}>Vis denne til de frivillige</Text>
+          <View style={styles.displayQrWrapper}>
+            <QRCode value={eventCode} size={220} color={theme.primaryDark} />
+          </View>
+          <Text style={text.muted}>Heng den ved inngangen. De skanner den med appen og sjekker inn selv.</Text>
+          <Button label="Ferdig" onPress={() => setDisplayModalVisible(false)} />
+        </View>
       </View>
-    );
-  }
+    </Modal>
+  ) : null;
 
-  if (!isCheckinStaff) {
+  if (mode === "staff") {
     return (
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Check-in</Text>
-        <Text style={styles.helperText}>This event uses personal-QR check-in — ask an admin to scan your badge.</Text>
-      </View>
+      <Card>
+        <Text style={text.label}>INNSJEKK</Text>
+        {checkinMode === "event_qr" ? (
+          <>
+            <Text style={text.muted}>De frivillige skanner arrangementets kode selv.</Text>
+            {eventCode && <Button label="Vis innsjekkingskoden" onPress={() => setDisplayModalVisible(true)} />}
+            {codeModal}
+          </>
+        ) : (
+          <>
+            <Text style={text.muted}>Skann den personlige QR-koden til den som kommer.</Text>
+            <Button label="Skann QR-kode" onPress={() => openScanModal("attendee")} />
+            {scanModal}
+          </>
+        )}
+      </Card>
     );
   }
 
   return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>Check-in</Text>
-      <Text style={styles.helperText}>Scan a volunteer&apos;s personal QR code to check them in.</Text>
-      <TouchableOpacity style={styles.primaryButton} onPress={() => openScanModal("attendee")}>
-        <Text style={styles.primaryButtonText}>Scan to check in</Text>
-      </TouchableOpacity>
-      {scanModal}
-    </View>
+    <Card>
+      <Text style={text.label}>INNSJEKK</Text>
+      {checkedInAt ? (
+        <Badge tone="success" label={`Sjekket inn kl. ${clock(checkedInAt)}`} />
+      ) : (
+        <>
+          <Text style={text.strong}>Ikke sjekket inn</Text>
+          {checkinMode === "event_qr" ? (
+            <>
+              <Text style={text.muted}>Skann koden ved inngangen når du kommer.</Text>
+              <Button label="Skann for å sjekke inn" onPress={() => openScanModal("self")} />
+              {scanModal}
+            </>
+          ) : (
+            <>
+              <Text style={text.muted}>Vis QR-koden din til en ansvarlig når du kommer.</Text>
+              <Button label="Vis min QR-kode" onPress={() => router.push("/qrcode")} />
+            </>
+          )}
+        </>
+      )}
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 10, marginBottom: 20 },
-  sectionTitle: { fontSize: 18, fontWeight: "700", color: "#0f172a" },
   helperText: { fontSize: 13, color: "#64748b" },
-  primaryButton: { backgroundColor: theme.accent, paddingVertical: 12, borderRadius: 10, alignItems: "center" },
-  primaryButtonText: { color: theme.primaryDark, fontWeight: "700" },
-  buttonDisabled: { opacity: 0.5 },
-  secondaryButton: {
-    borderWidth: 1,
-    borderColor: theme.accent,
-    paddingVertical: 10,
-    borderRadius: 10,
-    alignItems: "center",
-  },
-  secondaryButtonText: { color: theme.primaryDark, fontWeight: "600" },
   displayOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", padding: 24 },
   displayCard: { backgroundColor: "#fff", borderRadius: 16, padding: 24, alignItems: "center", gap: 14 },
-  displayTitle: { fontSize: 18, fontWeight: "700", color: "#0f172a" },
   displayQrWrapper: { padding: 16, backgroundColor: "#fff", borderRadius: 12, borderWidth: 1, borderColor: "#e2e8f0" },
   resultText: { fontSize: 14, color: "#0f172a", fontWeight: "600" },
   scanSafeArea: { flex: 1, backgroundColor: "#000" },

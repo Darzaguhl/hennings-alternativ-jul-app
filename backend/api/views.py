@@ -763,6 +763,45 @@ class EventViewSet(viewsets.ModelViewSet):
             )
         return Response({"date": date.isoformat(), "vakter": vakter})
 
+    @action(detail=True, methods=["get"], url_path="my-schedule")
+    def my_schedule(self, request, pk=None):
+        """The viewer's own day and signups: whether they've checked in today,
+        which oppgaver they signed up for and which they've been given. Only
+        ever their own."""
+
+        event = self.get_object()
+        today = timezone.localdate()
+
+        def entry(row):
+            slot = row.oppgave_slot
+            return {
+                "slot": slot.pk,
+                "shift": slot.shift_id,
+                "shift_title": slot.shift.title,
+                "date": slot.shift.date,
+                "start_time": slot.shift.start_time,
+                "end_time": slot.shift.end_time,
+                "skill_name": slot.skill.name,
+                "is_flexible": slot.skill.is_flexible,
+            }
+
+        def mine(model):
+            return (
+                model.objects.filter(event=event, user=request.user)
+                .select_related("oppgave_slot__shift", "oppgave_slot__skill")
+                .order_by("date", "oppgave_slot__shift__start_time", "oppgave_slot__skill__name")
+            )
+
+        arrival = EventCheckIn.objects.filter(event=event, user=request.user, date=today).first()
+        return Response(
+            {
+                "date": today,
+                "checked_in_at": arrival.checked_in_at if arrival else None,
+                "signups": [entry(s) for s in mine(ShiftSignup)],
+                "assignments": [entry(a) for a in mine(Assignment)],
+            }
+        )
+
     @action(detail=True, methods=["get"], url_path="attendance")
     def attendance(self, request, pk=None):
         """Per-day picture of who signed up, who actually arrived and who

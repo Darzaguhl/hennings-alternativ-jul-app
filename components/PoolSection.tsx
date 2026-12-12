@@ -1,207 +1,171 @@
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { theme } from "../constants/theme";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../app/AuthContext";
-import type { Shift } from "./VakterSection";
+import { theme } from "../constants/theme";
+import { clock, displayName, errorMessage } from "../utils/format";
+import type { OppgaveSlot, UserSummary } from "../utils/types";
+import { Badge, Button, Card, text } from "./ui/kit";
 
-interface UserSummary {
+interface Candidate {
   id: number;
-  username: string;
-  email?: string;
-  skills?: { id: number; name: string }[];
-  experience_notes?: string;
-}
-
-interface CandidateSignup {
-  id: number;
-  shift: Shift;
-  user: UserSummary;
+  oppgave_slot: OppgaveSlot;
+  shift: { is_critical: boolean };
   has_relevant_experience: boolean | null;
   experience_notes: string;
-  created_at: string;
 }
 
 interface PoolEntry {
   user: UserSummary;
   checked_in_at: string;
-  candidates: CandidateSignup[];
-  suggested_shift: Shift | null;
+  wishes?: string[];
+  candidates: Candidate[];
+  // Every oppgave on the vakter where the person chose "hva som helst".
+  open_slots?: OppgaveSlot[];
+  suggested_oppgave_slot: OppgaveSlot | null;
 }
 
-const formatTimeRange = (shift: Shift) => `${shift.start_time.slice(0, 5)}–${shift.end_time.slice(0, 5)}`;
+const isFull = (slot: OppgaveSlot) => slot.capacity !== null && slot.assigned_count >= slot.capacity;
 
-export default function PoolSection({ eventId }: { eventId: number }) {
+// What this person can be given. An oppgave leader can only place people on the
+// oppgaver they lead.
+const assignable = (entry: PoolEntry, leaderOnly: boolean) => {
+  const slots = [...entry.candidates.map((c) => c.oppgave_slot), ...(entry.open_slots ?? [])];
+  return slots.filter(
+    (slot, i) => slots.findIndex((other) => other.id === slot.id) === i && (!leaderOnly || slot.is_led_by_viewer)
+  );
+};
+
+export default function PoolSection({ eventId, leaderOnly }: { eventId: number; leaderOnly: boolean }) {
   const { apiFetch } = useAuth();
-  const [entries, setEntries] = useState<PoolEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [entries, setEntries] = useState<PoolEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
-  const loadPool = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
     try {
       const response = await apiFetch(`/api/events/${eventId}/pool/`);
-      if (!response.ok) throw new Error(`Unable to load the pool (${response.status})`);
-      const data: PoolEntry[] = await response.json();
-      setEntries(data);
+      if (!response.ok) throw new Error(`pool ${response.status}`);
+      setEntries(await response.json());
+      setError(null);
     } catch (err) {
       console.error("Error loading pool", err);
-      Alert.alert("Error", "Could not load the check-in pool right now.");
-    } finally {
-      setLoading(false);
+      setError("Kunne ikke laste poolen.");
     }
   }, [apiFetch, eventId]);
 
-  useEffect(() => {
-    loadPool();
-  }, [loadPool]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load])
+  );
 
-  const handleAssign = useCallback(
-    async (userId: number, shiftId: number) => {
-      const key = `${userId}-${shiftId}`;
-      setBusyKey(key);
+  const assign = useCallback(
+    async (userId: number, slotId: number) => {
+      setBusy(`${userId}-${slotId}`);
       try {
         const response = await apiFetch(`/api/events/${eventId}/assign/`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ user_id: userId, shift_id: shiftId }),
+          body: JSON.stringify({ user_id: userId, oppgave_slot_id: slotId }),
         });
-        const body = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(body?.detail ?? "Unable to assign this vakt.");
+          const body = await response.json().catch(() => null);
+          await load();
+          setError(errorMessage(body, "Kunne ikke tildele oppgaven."));
+          return;
         }
-        await loadPool();
-      } catch (err: any) {
+        await load();
+      } catch (err) {
         console.error("Error assigning", err);
-        Alert.alert("Error", err?.message ?? "Failed to assign.");
+        setError("Fikk ikke kontakt. Prøv igjen.");
       } finally {
-        setBusyKey(null);
+        setBusy(null);
       }
     },
-    [apiFetch, eventId, loadPool]
+    [apiFetch, eventId, load]
   );
-
-  if (loading) {
-    return (
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Pool</Text>
-        <ActivityIndicator />
-      </View>
-    );
-  }
 
   return (
     <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Pool</Text>
-        <TouchableOpacity onPress={loadPool}>
-          <Text style={styles.refreshText}>Refresh</Text>
+      <View style={styles.header}>
+        <Text style={text.label}>POOL – VENTER PÅ OPPGAVE</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={load}>
+          <Text style={styles.refresh}>Oppdater</Text>
         </TouchableOpacity>
       </View>
-
-      {entries.length ? (
-        entries.map((entry) => (
-          <View key={entry.user.id} style={styles.card}>
-            <Text style={styles.userName}>{entry.user.username}</Text>
-            {entry.user.experience_notes ? (
-              <Text style={styles.experienceNotes}>{entry.user.experience_notes}</Text>
-            ) : null}
-            {entry.user.skills?.length ? (
-              <Text style={styles.skills}>Skills: {entry.user.skills.map((s) => s.name).join(", ")}</Text>
-            ) : null}
-
-            {entry.candidates.length === 0 ? (
-              <Text style={styles.placeholder}>Not signed up for any vakt today.</Text>
-            ) : (
-              entry.candidates.map((candidate) => {
-                const shift = candidate.shift;
-                const isSuggested = entry.suggested_shift?.id === shift.id;
-                const key = `${entry.user.id}-${shift.id}`;
-                const busy = busyKey === key;
-                return (
-                  <View
-                    key={shift.id}
-                    style={[styles.candidateRow, isSuggested && styles.candidateRowSuggested]}
-                  >
-                    <View style={styles.candidateInfo}>
-                      <View style={styles.candidateTitleRow}>
-                        <Text style={styles.candidateTitle}>{shift.title}</Text>
-                        {isSuggested && (
-                          <View style={styles.suggestedBadge}>
-                            <Text style={styles.suggestedBadgeText}>Suggested</Text>
-                          </View>
-                        )}
-                        {shift.is_critical && (
-                          <View style={styles.criticalBadge}>
-                            <Text style={styles.criticalBadgeText}>Critical</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={styles.candidateMeta}>
-                        {shift.date} · {formatTimeRange(shift)}
-                      </Text>
-                      {shift.is_critical && (
-                        <Text style={styles.candidateMeta}>
-                          Experience:{" "}
-                          {candidate.has_relevant_experience === true
-                            ? "Confirmed yes"
-                            : candidate.has_relevant_experience === false
-                            ? "Said no"
-                            : "Not answered"}
-                          {candidate.experience_notes ? ` — "${candidate.experience_notes}"` : ""}
-                        </Text>
-                      )}
-                    </View>
-                    <TouchableOpacity
-                      style={[styles.assignButton, busy && styles.buttonDisabled]}
-                      onPress={() => handleAssign(entry.user.id, shift.id)}
-                      disabled={busy}
-                    >
-                      <Text style={styles.assignButtonText}>{busy ? "…" : "Assign"}</Text>
-                    </TouchableOpacity>
-                  </View>
-                );
-              })
-            )}
-          </View>
-        ))
+      {error ? <Text style={text.error}>{error}</Text> : null}
+      {entries === null ? (
+        error ? null : <ActivityIndicator color={theme.primary} />
+      ) : entries.length === 0 ? (
+        <Card>
+          <Text style={text.muted}>Ingen venter akkurat nå.</Text>
+        </Card>
       ) : (
-        <Text style={styles.placeholder}>Nobody is waiting in the pool right now.</Text>
+        entries.map((entry) => {
+          const slots = assignable(entry, leaderOnly);
+          const experience = entry.candidates.find((c) => c.shift.is_critical);
+          return (
+            <Card key={entry.user.id}>
+              <View>
+                <Text style={text.strong}>{displayName(entry.user)}</Text>
+                <Text style={text.muted}>Sjekket inn kl. {clock(entry.checked_in_at)}</Text>
+              </View>
+              {experience ? (
+                <Badge
+                  tone={experience.has_relevant_experience ? "success" : "warning"}
+                  label={experience.has_relevant_experience ? "Har erfaring" : "Uerfaren"}
+                />
+              ) : null}
+              {entry.user.experience_notes ? <Text style={text.muted}>{entry.user.experience_notes}</Text> : null}
+              {entry.wishes?.length ? <Text style={text.muted}>Ønsker: {entry.wishes.join(", ")}</Text> : null}
+              {slots.length === 0 ? (
+                <Text style={text.muted}>
+                  {leaderOnly ? "Ingen av dine oppgaver passer." : "Ikke påmeldt noe i dag. Tildel i admin-dashboardet."}
+                </Text>
+              ) : (
+                slots.map((slot) => {
+                  const suggested = entry.suggested_oppgave_slot?.id === slot.id;
+                  return (
+                    <View key={slot.id} style={styles.slot}>
+                      <View style={styles.slotText}>
+                        <Text style={text.body}>{slot.skill_name}</Text>
+                        <Text style={text.muted}>
+                          {slot.shift_title}
+                          {slot.capacity !== null ? ` · ${slot.assigned_count} av ${slot.capacity}` : ""}
+                          {suggested ? " · foreslått" : ""}
+                        </Text>
+                      </View>
+                      <Button
+                        label={isFull(slot) ? "Full" : "Tildel"}
+                        variant={suggested ? "primary" : "secondary"}
+                        disabled={isFull(slot)}
+                        busy={busy === `${entry.user.id}-${slot.id}`}
+                        onPress={() => assign(entry.user.id, slot.id)}
+                      />
+                    </View>
+                  );
+                })
+              )}
+            </Card>
+          );
+        })
       )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 12, marginBottom: 20 },
-  sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  sectionTitle: { fontSize: 18, fontWeight: "700", color: "#0f172a" },
-  refreshText: { color: theme.primary, fontWeight: "600" },
-  placeholder: { color: "#64748b", fontSize: 14 },
-  card: { backgroundColor: "#f8fafc", borderRadius: 12, padding: 14, gap: 8, borderWidth: 1, borderColor: "#e2e8f0" },
-  userName: { fontSize: 16, fontWeight: "700", color: "#0f172a" },
-  experienceNotes: { fontSize: 13, color: "#334155", fontStyle: "italic" },
-  skills: { fontSize: 13, color: "#334155" },
-  candidateRow: {
+  section: { gap: 10 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  refresh: { color: theme.primary, fontWeight: "600" },
+  slot: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#fff",
-    borderRadius: 10,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-    gap: 10,
+    gap: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: theme.border,
   },
-  candidateRowSuggested: { borderColor: "#22c55e", backgroundColor: "#f0fdf4" },
-  candidateInfo: { flex: 1, gap: 2 },
-  candidateTitleRow: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
-  candidateTitle: { fontSize: 14, fontWeight: "600", color: "#0f172a" },
-  candidateMeta: { fontSize: 12, color: "#475569" },
-  suggestedBadge: { backgroundColor: "#dcfce7", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-  suggestedBadgeText: { color: "#166534", fontSize: 11, fontWeight: "700" },
-  criticalBadge: { backgroundColor: "#fee2e2", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
-  criticalBadgeText: { color: "#b91c1c", fontSize: 11, fontWeight: "700" },
-  assignButton: { backgroundColor: theme.accent, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 },
-  assignButtonText: { color: theme.primaryDark, fontWeight: "600" },
-  buttonDisabled: { opacity: 0.5 },
+  slotText: { flex: 1, gap: 2 },
 });

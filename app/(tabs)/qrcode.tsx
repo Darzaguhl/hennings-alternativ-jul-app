@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
-import { colors, fonts, theme } from '../../constants/theme';
+import { Card, Screen, text } from '../../components/ui/kit';
+import { colors, theme } from '../../constants/theme';
 import { useAuth } from '../AuthContext';
 
 export default function QRCodeScreen() {
@@ -58,28 +59,22 @@ export default function QRCodeScreen() {
   }, [apiFetch, currentUser]);
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Din QR-kode</Text>
-      {loading && <ActivityIndicator size="large" color={theme.primary} />}
-      {!loading && qrValue && (
-        <View style={styles.qrWrapper}>
-          <QRCode value={qrValue} size={200} color={theme.primaryDark} />
-        </View>
-      )}
-      {!loading && !qrValue && <Text style={styles.error}>{error ?? 'Ingen QR-kode tilgjengelig.'}</Text>}
-      {!loading && qrValue && (
-        <Text style={styles.info}>
-          Vis denne QR-koden til en innsjekk-ansvarlig for å sjekke inn.
-        </Text>
-      )}
-    </View>
+    <Screen title="Min QR" subtitle="Vis koden til en ansvarlig for å sjekke inn">
+      <Card style={styles.card}>
+        {loading && <ActivityIndicator size="large" color={theme.primary} />}
+        {!loading && qrValue && (
+          <View style={styles.qrWrapper}>
+            <QRCode value={qrValue} size={220} color={theme.primaryDark} />
+          </View>
+        )}
+        {!loading && !qrValue && <Text style={text.error}>{error ?? 'Ingen QR-kode tilgjengelig.'}</Text>}
+        {!loading && qrValue && <Text style={text.muted}>{currentUser?.email}</Text>}
+      </Card>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: theme.background },
-  title: { fontSize: 24, fontFamily: fonts.displayBold, marginBottom: 20, color: theme.primaryDark },
-  qrWrapper: { padding: 20, backgroundColor: colors.white, borderRadius: 16 },
-  info: { marginTop: 20, fontSize: 16, textAlign: 'center', fontFamily: fonts.body, color: theme.textMuted },
-  error: { marginTop: 20, fontSize: 16, textAlign: 'center', fontFamily: fonts.body, color: theme.danger },
+  card: { alignItems: 'center', paddingVertical: 28 },
+  qrWrapper: { padding: 16, backgroundColor: colors.white, borderRadius: 16 },
 });
