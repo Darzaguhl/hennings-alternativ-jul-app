@@ -15,6 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
+from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_invite_email, send_password_setup_email
 from .models import (
     AbsenceExcuse,
@@ -271,6 +272,8 @@ def request_password_setup(request):
 
     return Response({"detail": "If an account exists for that email, a link has been sent."})
 
+
+MAX_VOLUNTEER_IMPORT_BYTES = 5 * 1024 * 1024
 
 def _has_room(slot):
     return slot.capacity is None or slot.assigned_count < slot.capacity
@@ -685,6 +688,81 @@ class EventViewSet(viewsets.ModelViewSet):
             return Response({"detail": "No check-in found for that user on that date."}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @action(detail=True, methods=["post"], url_path="import-volunteers")
+    def import_volunteers(self, request, pk=None):
+        """POST multipart {file, dry_run?}: bring in volunteers who signed up
+        elsewhere (see volunteer_import.py). Admin only. With dry_run=true
+        nothing is saved."""
+
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can import volunteers."}, status=status.HTTP_403_FORBIDDEN)
+
+        upload = request.FILES.get("file")
+        if not upload:
+            raise ValidationError({"file": "Velg en Excel- eller CSV-fil."})
+        if not upload.name.lower().endswith((".xlsx", ".csv")):
+            raise ValidationError({"file": "Filen må være .xlsx eller .csv."})
+        if upload.size > MAX_VOLUNTEER_IMPORT_BYTES:
+            raise ValidationError({"file": "Filen er for stor (maks 5 MB)."})
+        dry_run = str(request.data.get("dry_run", "")).lower() in ("1", "true", "yes")
+        try:
+            report = import_volunteers(event, upload, dry_run=dry_run)
+        except ImportFileError as err:
+            raise ValidationError({"file": str(err)})
+        return Response(report)
+
+    @action(detail=True, methods=["get"], url_path="arrivals")
+    def arrivals(self, request, pk=None):
+        """Per vakt on one day: who is expected, how many have arrived and who
+        is still missing. For the people running the door. Check-in is per
+        day, so someone with two vakter counts as arrived for both."""
+
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only check-in staff can see arrivals."}, status=status.HTTP_403_FORBIDDEN)
+
+        date_param = request.query_params.get("date")
+        try:
+            date = datetime.date.fromisoformat(date_param) if date_param else timezone.localdate()
+        except ValueError:
+            return Response({"detail": "date must be YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
+
+        arrived = set(EventCheckIn.objects.filter(event=event, date=date).values_list("user_id", flat=True))
+        signups = ShiftSignup.objects.filter(event=event, date=date).select_related("user", "oppgave_slot__skill")
+        by_shift = {}
+        for signup in signups:
+            person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
+            person[1].append(signup.oppgave_slot.skill.name)
+
+        vakter = []
+        for shift in event.shifts.filter(date=date).order_by("start_time", "title"):
+            people = by_shift.get(shift.pk, {})
+            missing = [
+                {
+                    "user": user.pk,
+                    "email": user.email,
+                    "name": f"{user.first_name} {user.last_name}".strip(),
+                    "oppgaver": oppgaver,
+                }
+                for user_id, (user, oppgaver) in people.items()
+                if user_id not in arrived
+            ]
+            missing.sort(key=lambda p: (p["name"] or p["email"]).lower())
+            vakter.append(
+                {
+                    "shift": shift.pk,
+                    "title": shift.title,
+                    "start_time": shift.start_time,
+                    "end_time": shift.end_time,
+                    "min_capacity": shift.min_capacity,
+                    "expected": len(people),
+                    "arrived": len(people) - len(missing),
+                    "missing": missing,
+                }
+            )
+        return Response({"date": date.isoformat(), "vakter": vakter})
+
     @action(detail=True, methods=["get"], url_path="attendance")
     def attendance(self, request, pk=None):
         """Per-day picture of who signed up, who actually arrived and who
@@ -827,6 +905,7 @@ class EventViewSet(viewsets.ModelViewSet):
             EventCheckIn.objects.filter(event=event, date=target_date)
             .exclude(user_id__in=assigned_user_ids)
             .select_related("user")
+            .prefetch_related("user__skills")
             .order_by("checked_in_at")
         )
 
@@ -853,6 +932,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 {
                     "user": UserSerializer(arrival.user, context={"request": request}).data,
                     "checked_in_at": arrival.checked_in_at,
+                    "wishes": [s.name for s in arrival.user.skills.all() if not s.is_flexible],
                     "candidates": ShiftSignupSerializer(ranked, many=True, context={"request": request}).data,
                     "open_slots": OppgaveSlotSerializer(open_slots, many=True, context={"request": request}).data,
                     "suggested_oppgave_slot": (
