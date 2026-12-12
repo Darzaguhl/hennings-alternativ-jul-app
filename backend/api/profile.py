@@ -28,6 +28,12 @@ def _days(event, person, statuses):
     def day(date):
         return days.setdefault(date, {"date": date, "status": None, "excuse_note": "", "vakter": {}})
 
+    def note(target, date, shift_id):
+        record = statuses.get((event.pk, date, shift_id))
+        if record:
+            target["status"] = record["status"]
+            target["excuse_note"] = record["excuse_note"]
+
     def vakt(row):
         slot = row.oppgave_slot
         return day(row.date)["vakter"].setdefault(
@@ -39,6 +45,8 @@ def _days(event, person, statuses):
                 "end_time": slot.shift.end_time,
                 "oppgaver": [],
                 "assigned": None,
+                "status": None,
+                "excuse_note": "",
             },
         )
 
@@ -47,14 +55,31 @@ def _days(event, person, statuses):
         vakt(signup)["oppgaver"].append(signup.oppgave_slot.skill.name)
     for placed in Assignment.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill"):
         vakt(placed)["assigned"] = placed.oppgave_slot.skill.name
-    for date in EventCheckIn.objects.filter(**mine).values_list("date", flat=True):
-        day(date)
+    for date, shift_id, title, start, end in EventCheckIn.objects.filter(**mine).values_list(
+        "date", "shift_id", "shift__title", "shift__start_time", "shift__end_time"
+    ):
+        info = day(date)
+        if shift_id:
+            # Checked in to a vakt they never signed up for.
+            info["vakter"].setdefault(
+                shift_id,
+                {
+                    "shift": shift_id,
+                    "title": title,
+                    "start_time": start,
+                    "end_time": end,
+                    "oppgaver": [],
+                    "assigned": None,
+                    "status": None,
+                    "excuse_note": "",
+                },
+            )
+        else:
+            note(info, date, None)
 
     for date, info in days.items():
-        record = statuses.get((event.pk, date))
-        if record:
-            info["status"] = record["status"]
-            info["excuse_note"] = record["excuse_note"]
+        for shift_id, vakt_info in info["vakter"].items():
+            note(vakt_info, date, shift_id)
 
     return [
         {
@@ -83,7 +108,7 @@ def volunteer_profile(person, viewer, *, is_admin, is_staff):
     if is_admin or own:
         for record in attendance_records([e.pk for e in events]):
             if record["user"] == person.pk:
-                statuses[(record["event"], record["date"])] = record
+                statuses[(record["event"], record["date"], record["shift"])] = record
     if not is_admin:
         statuses = {key: {**r, "excuse_note": ""} for key, r in statuses.items()}
 

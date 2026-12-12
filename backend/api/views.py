@@ -14,6 +14,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .checkin import choose_vakt, running_or_today
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
@@ -363,64 +364,65 @@ def _revoke_all_sessions_for(user) -> None:
         BlacklistedToken.objects.get_or_create(token=outstanding)
 
 
-def _resolve_checkin(event, user, performed_by):
-    """Check `user` in to `event` for today and try to resolve a single
-    Assignment automatically.
+def _resolve_checkin(event, user, performed_by, shift=None):
+    """Check `user` in to a vakt and try to resolve a single Assignment
+    automatically. Without `shift` the vakt is chosen by the clock (see
+    checkin.choose_vakt).
 
     Returns a dict describing the outcome. Never raises for the expected
     "nothing to resolve yet" / "ambiguous" cases — those become pool
     entries for an admin to resolve via EventViewSet.assign.
     """
 
-    today = timezone.localdate()
-    EventCheckIn.objects.get_or_create(event=event, user=user, date=today)
+    shift = shift or choose_vakt(event, user)
+    if shift is None:
+        EventCheckIn.objects.get_or_create(event=event, user=user, date=timezone.localdate(), shift=None)
+        return {"status": "pending_pool", "reason": "no_candidates", "shift": None, "candidates": []}
 
-    existing = Assignment.objects.filter(event=event, user=user, date=today).select_related("shift").first()
-    if existing:
-        return {"status": "already_assigned", "shift": existing.shift}
+    EventCheckIn.objects.get_or_create(user=user, shift=shift, defaults={"event": event, "date": shift.date})
+
+    if Assignment.objects.filter(user=user, shift=shift).exists():
+        return {"status": "already_assigned", "shift": shift}
 
     candidates = list(
-        ShiftSignup.objects.filter(event=event, date=today, user=user).select_related(
-            "shift", "oppgave_slot", "oppgave_slot__skill"
-        )
+        ShiftSignup.objects.filter(user=user, shift=shift).select_related("shift", "oppgave_slot", "oppgave_slot__skill")
     )
 
     if not candidates:
-        return {"status": "pending_pool", "reason": "no_candidates", "candidates": []}
+        return {"status": "pending_pool", "reason": "no_candidates", "shift": shift, "candidates": []}
 
-    # Auto-resolve only when there's exactly one candidate signup today --
-    # same vakt AND same oppgave, unambiguous. A person interested in two
-    # different oppgaver on the same vakt is just as ambiguous as two
-    # different vakter now that a vakt alone no longer says which oppgave
-    # they'd be doing -- both go to the pool for admin review.
+    # Auto-resolve only when there's exactly one candidate on this vakt.
     # "Hva som helst" is never auto-assigned: the point is that someone picks
     # what they should do.
-    if len(candidates) == 1 and not candidates[0].shift.is_critical and not candidates[0].oppgave_slot.skill.is_flexible:
-        oppgave_slot = candidates[0].oppgave_slot
-        Assignment.objects.create(oppgave_slot=oppgave_slot, user=user, confirmed_by=performed_by)
-        return {"status": "assigned", "shift": oppgave_slot.shift}
+    if len(candidates) == 1 and not shift.is_critical and not candidates[0].oppgave_slot.skill.is_flexible:
+        Assignment.objects.create(oppgave_slot=candidates[0].oppgave_slot, user=user, confirmed_by=performed_by)
+        return {"status": "assigned", "shift": shift}
 
-    return {"status": "pending_pool", "reason": "needs_admin_review", "candidates": candidates}
+    return {"status": "pending_pool", "reason": "needs_admin_review", "shift": shift, "candidates": candidates}
 
 
 def _checkin_response(attendee, result, request):
     attendee_payload = UserSerializer(attendee, context={"request": request}).data
-    payload = {"status": result["status"], "user": attendee_payload}
+    shift = result["shift"]
+    payload = {
+        "status": result["status"],
+        "user": attendee_payload,
+        "shift": ShiftSerializer(shift, context={"request": request}).data if shift else None,
+    }
     status_code = status.HTTP_200_OK
+    where = f" til {shift.title}" if shift else ""
 
     if result["status"] == "already_assigned":
-        payload["shift"] = ShiftSerializer(result["shift"], context={"request": request}).data
-        payload["message"] = f"Already checked in and assigned to {result['shift'].title}."
+        payload["message"] = f"Allerede sjekket inn{where} og tildelt."
     elif result["status"] == "assigned":
-        payload["shift"] = ShiftSerializer(result["shift"], context={"request": request}).data
-        payload["message"] = f"Checked in and assigned to {result['shift'].title}."
+        payload["message"] = f"Sjekket inn{where} og tildelt."
         status_code = status.HTTP_201_CREATED
     else:  # pending_pool
         payload["candidates"] = ShiftSignupSerializer(result["candidates"], many=True, context={"request": request}).data
         if result["reason"] == "no_candidates":
-            payload["message"] = "Checked in. Not signed up for any vakt today — added to the pool for manual assignment."
+            payload["message"] = f"Sjekket inn{where}. Ikke påmeldt — venter i poolen."
         else:
-            payload["message"] = "Checked in. Needs admin review to pick a vakt — added to the pool."
+            payload["message"] = f"Sjekket inn{where}. Venter i poolen på en oppgave."
         status_code = status.HTTP_202_ACCEPTED
 
     return Response(payload, status=status_code)
@@ -651,7 +653,16 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             return Response({"detail": "user_id or user_code is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        result = _resolve_checkin(event, attendee, performed_by=request.user)
+        shift = None
+        if request.data.get("shift_id"):
+            shift = get_object_or_404(Shift, pk=request.data["shift_id"], event=event)
+            # Today's vakter, or last night's: the same days check-in covers.
+            if shift.date < timezone.localdate() - datetime.timedelta(days=1) or shift.date > timezone.localdate():
+                return Response(
+                    {"detail": "Man kan bare sjekke inn til dagens vakter."}, status=status.HTTP_400_BAD_REQUEST
+                )
+
+        result = _resolve_checkin(event, attendee, performed_by=request.user, shift=shift)
         return _checkin_response(attendee, result, request)
 
     @action(detail=True, methods=["post"], url_path="checkin/remove")
@@ -679,7 +690,12 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             target_date = timezone.localdate()
 
-        deleted, _ = EventCheckIn.objects.filter(event=event, user_id=user_id, date=target_date).delete()
+        checkins = EventCheckIn.objects.filter(event=event, user_id=user_id)
+        if request.data.get("shift_id"):
+            checkins = checkins.filter(shift_id=request.data["shift_id"])
+        else:
+            checkins = checkins.filter(date=target_date)
+        deleted, _ = checkins.delete()
         if not deleted:
             return Response({"detail": "No check-in found for that user on that date."}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -710,9 +726,9 @@ class EventViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="arrivals")
     def arrivals(self, request, pk=None):
-        """Per vakt on one day: who is expected, how many have arrived and who
-        is still missing. For the people running the door. Check-in is per
-        day, so someone with two vakter counts as arrived for both."""
+        """Per vakt: who is expected, how many have arrived and who is still
+        missing. For the people running the door. Without a date it is
+        today's vakter, and last night's while it is still going."""
 
         event = self.get_object()
         if not event.is_checkin_staff(request.user):
@@ -724,15 +740,17 @@ class EventViewSet(viewsets.ModelViewSet):
         except ValueError:
             return Response({"detail": "date must be YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
 
-        arrived = set(EventCheckIn.objects.filter(event=event, date=date).values_list("user_id", flat=True))
-        signups = ShiftSignup.objects.filter(event=event, date=date).select_related("user", "oppgave_slot__skill")
+        shifts = running_or_today(event) if not date_param else list(event.shifts.filter(date=date))
+        shifts.sort(key=lambda s: (s.date, s.start_time, s.title))
+        arrived = set(EventCheckIn.objects.filter(shift__in=shifts).values_list("shift_id", "user_id"))
+        signups = ShiftSignup.objects.filter(shift__in=shifts).select_related("user", "oppgave_slot__skill")
         by_shift = {}
         for signup in signups:
             person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
             person[1].append(signup.oppgave_slot.skill.name)
 
         vakter = []
-        for shift in event.shifts.filter(date=date).order_by("start_time", "title"):
+        for shift in shifts:
             people = by_shift.get(shift.pk, {})
             missing = [
                 {
@@ -742,7 +760,7 @@ class EventViewSet(viewsets.ModelViewSet):
                     "oppgaver": oppgaver,
                 }
                 for user_id, (user, oppgaver) in people.items()
-                if user_id not in arrived
+                if (shift.pk, user_id) not in arrived
             ]
             missing.sort(key=lambda p: (p["name"] or p["email"]).lower())
             vakter.append(
@@ -788,10 +806,19 @@ class EventViewSet(viewsets.ModelViewSet):
                 .order_by("date", "oppgave_slot__shift__start_time", "oppgave_slot__skill__name")
             )
 
-        arrival = EventCheckIn.objects.filter(event=event, user=request.user, date=today).first()
+        # The vakt a check-in would be for now, if it is one of theirs.
+        current = choose_vakt(event, request.user)
+        if current and not (
+            ShiftSignup.objects.filter(user=request.user, shift=current).exists()
+            or Assignment.objects.filter(user=request.user, shift=current).exists()
+        ):
+            current = None
+        arrivals = EventCheckIn.objects.filter(event=event, user=request.user)
+        arrival = arrivals.filter(shift=current).first() if current else arrivals.filter(date=today).first()
         return Response(
             {
                 "date": today,
+                "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
                 "signups": [entry(s) for s in mine(ShiftSignup)],
                 "assignments": [entry(a) for a in mine(Assignment)],
@@ -800,8 +827,8 @@ class EventViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="attendance")
     def attendance(self, request, pk=None):
-        """Per-day picture of who signed up, who actually arrived and who
-        didn't -- the record behind "no-show" in volunteer standing. Admin
+        """Day by day and vakt by vakt: who signed up, who actually arrived and
+        who didn't -- the record behind "no-show" in volunteer standing. Admin
         only. Check-in is expected every day, so a past signup with no
         check-in is a no-show unless an admin has excused it (see
         attendance_excuse)."""
@@ -820,6 +847,8 @@ class EventViewSet(viewsets.ModelViewSet):
             by_date.setdefault(rec["date"], []).append(
                 {
                     "user": rec["user"],
+                    "shift": rec["shift"],
+                    "shift_title": rec["shift_title"],
                     "user_email": person.email,
                     "user_name": f"{person.first_name} {person.last_name}".strip(),
                     "status": rec["status"],
@@ -831,7 +860,10 @@ class EventViewSet(viewsets.ModelViewSet):
 
         days = []
         for date in sorted(by_date):
-            people = sorted(by_date[date], key=lambda p: (order[p["status"]], (p["user_name"] or p["user_email"]).lower()))
+            people = sorted(
+                by_date[date],
+                key=lambda p: (p["shift_title"] or "", order[p["status"]], (p["user_name"] or p["user_email"]).lower()),
+            )
             days.append(
                 {
                     "date": date.isoformat(),
@@ -865,10 +897,15 @@ class EventViewSet(viewsets.ModelViewSet):
         except ValueError:
             return Response({"detail": "date must be YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
 
+        shift_id = request.data.get("shift") or None
+        if shift_id is not None:
+            shift_id = get_object_or_404(Shift, pk=shift_id, event=event).pk
+
         if request.method == "DELETE":
-            deleted, _ = AbsenceExcuse.objects.filter(
-                event=event, user_id=request.data.get("user_id"), date=date
-            ).delete()
+            excuses = AbsenceExcuse.objects.filter(event=event, user_id=request.data.get("user_id"), date=date)
+            if shift_id and excuses.filter(shift_id=shift_id).exists():
+                excuses = excuses.filter(shift_id=shift_id)
+            deleted, _ = excuses.delete()
             if not deleted:
                 return Response({"detail": "No excuse found for that person on that date."}, status=status.HTTP_404_NOT_FOUND)
             return Response(status=status.HTTP_204_NO_CONTENT)
@@ -877,7 +914,11 @@ class EventViewSet(viewsets.ModelViewSet):
         if len(note) > 300:
             return Response({"detail": "Keep the note under 300 characters."}, status=status.HTTP_400_BAD_REQUEST)
 
-        absent = [r["user"] for r in attendance_records([event.pk]) if r["date"] == date and r["status"] == STATUS_NO_SHOW]
+        absent = [
+            (r["user"], r["shift"])
+            for r in attendance_records([event.pk])
+            if r["date"] == date and r["status"] == STATUS_NO_SHOW and shift_id in (None, r["shift"])
+        ]
         if request.data.get("all"):
             targets = absent
         else:
@@ -885,15 +926,19 @@ class EventViewSet(viewsets.ModelViewSet):
                 user_id = int(request.data.get("user_id"))
             except (TypeError, ValueError):
                 return Response({"detail": "user_id is required"}, status=status.HTTP_400_BAD_REQUEST)
-            if user_id not in absent:
+            targets = [t for t in absent if t[0] == user_id]
+            if not targets:
                 return Response(
                     {"detail": "That person has no unexcused absence on that date."}, status=status.HTTP_400_BAD_REQUEST
                 )
-            targets = [user_id]
 
-        for user_id in targets:
+        for user_id, shift in targets:
             AbsenceExcuse.objects.update_or_create(
-                event=event, user_id=user_id, date=date, defaults={"note": note, "excused_by": request.user}
+                event=event,
+                user_id=user_id,
+                date=date,
+                shift_id=shift,
+                defaults={"note": note, "excused_by": request.user},
             )
         return Response({"excused": len(targets)})
 
@@ -935,11 +980,11 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             target_date = timezone.localdate()
 
-        assigned_user_ids = Assignment.objects.filter(event=event, date=target_date).values_list("user_id", flat=True)
+        placed = set(Assignment.objects.filter(event=event, date=target_date).values_list("user_id", "shift_id"))
+        placed_users = {user_id for user_id, _ in placed}
         arrivals = (
             EventCheckIn.objects.filter(event=event, date=target_date)
-            .exclude(user_id__in=assigned_user_ids)
-            .select_related("user")
+            .select_related("user", "shift")
             .prefetch_related("user__skills")
             .order_by("checked_in_at")
         )
@@ -947,8 +992,13 @@ class EventViewSet(viewsets.ModelViewSet):
         runs_the_door = event.is_checkin_staff(request.user)
         entries = []
         for arrival in arrivals:
+            if arrival.shift_id is None:
+                if arrival.user_id in placed_users:
+                    continue
+            elif (arrival.user_id, arrival.shift_id) in placed:
+                continue
             candidates = list(
-                ShiftSignup.objects.filter(event=event, date=target_date, user=arrival.user).select_related(
+                ShiftSignup.objects.filter(user=arrival.user, shift_id=arrival.shift_id).select_related(
                     "shift", "shift__event", "oppgave_slot", "oppgave_slot__skill"
                 )
             )
@@ -972,6 +1022,11 @@ class EventViewSet(viewsets.ModelViewSet):
             context = {"request": request, "reveal": {arrival.user_id}}
             entries.append(
                 {
+                    # One person can wait for two vakter, so this is what's unique.
+                    "id": arrival.pk,
+                    "shift": (
+                        {"id": arrival.shift.pk, "title": arrival.shift.title} if arrival.shift else None
+                    ),
                     "user": UserSerializer(arrival.user, context=context).data,
                     "checked_in_at": arrival.checked_in_at,
                     "wishes": [s.name for s in arrival.user.skills.all() if not s.is_flexible],
@@ -1008,8 +1063,15 @@ class EventViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if not EventCheckIn.objects.filter(event=event, user=attendee, date=shift.date).exists():
-            return Response({"detail": "This person has not checked in today."}, status=status.HTTP_400_BAD_REQUEST)
+        if not EventCheckIn.objects.filter(user=attendee, shift=shift).exists():
+            # Someone who turned up with no vakt gets one by being placed.
+            walk_in = EventCheckIn.objects.filter(event=event, user=attendee, date=shift.date, shift=None).first()
+            if not walk_in:
+                return Response(
+                    {"detail": "Personen har ikke sjekket inn til denne vakten."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            walk_in.shift = shift
+            walk_in.save()
 
         if oppgave_slot.assigned_count >= (oppgave_slot.capacity or float("inf")):
             return Response(
@@ -1022,7 +1084,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 assignment = Assignment.objects.create(oppgave_slot=oppgave_slot, user=attendee, confirmed_by=request.user)
         except IntegrityError:
             return Response(
-                {"detail": "This person already has a confirmed vakt today."},
+                {"detail": "Personen har allerede fått en oppgave på denne vakten."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1169,8 +1231,17 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             target_date = timezone.localdate()
 
-        checked_in_count = EventCheckIn.objects.filter(event=event, date=target_date).count()
-        assigned_count = Assignment.objects.filter(event=event, date=target_date).count()
+        # Check-ins are per vakt: count people, and those still to be placed.
+        checkins = list(EventCheckIn.objects.filter(event=event, date=target_date).values_list("user_id", "shift_id"))
+        placed = set(Assignment.objects.filter(event=event, date=target_date).values_list("user_id", "shift_id"))
+        checked_in_count = len({user_id for user_id, _ in checkins})
+        assigned_count = len(placed)
+        waiting = sum(
+            1
+            for user_id, shift_id in checkins
+            if (shift_id and (user_id, shift_id) not in placed)
+            or (not shift_id and user_id not in {u for u, _ in placed})
+        )
 
         shift_metrics = [
             {
@@ -1192,7 +1263,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "date": target_date.isoformat(),
                 "checked_in": checked_in_count,
                 "assigned": assigned_count,
-                "in_pool": max(checked_in_count - assigned_count, 0),
+                "in_pool": waiting,
                 "shifts": shift_metrics,
             }
         )

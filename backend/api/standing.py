@@ -14,8 +14,8 @@ with the reasons that caused it):
   * new     -- nothing to judge by yet (no ratings, no past attendance data);
   * good    -- everything else.
 
-A no-show is a *signup* for a past day with no check-in from that person
-that day (Assignments are only created at check-in, so signups are the
+A no-show is a *signup* for a past vakt with no check-in from that person
+to that vakt (Assignments are only created at check-in, so signups are the
 record of who said they would come). Check-in is expected to be used every
 day, so a past day with signups and nobody checked in really does read as
 everyone absent -- an admin can excuse those absences in bulk (see
@@ -48,60 +48,60 @@ STATUS_WALK_IN = "walk_in"
 
 
 def attendance_records(event_ids, today=None):
-    """One record per (event, date, person) who signed up for, was assigned
-    to, or physically arrived on that day, with a status:
+    """One record per (vakt, person) who signed up for it, was placed on it or
+    checked in to it, with a status:
 
-      attended  -- signed up (or assigned) and checked in
+      attended  -- signed up (or placed) and checked in to that vakt
       walk_in   -- checked in without having signed up
       no_show   -- signed up, the day is past, and they never checked in
       excused   -- as no_show, but an admin has excused the absence
       upcoming  -- signed up for today or later and not (yet) checked in
 
-    Shared by standing and the per-day attendance view so the two can never
-    disagree about who was absent."""
+    Someone who turned up on a day with no vakt to put them on has one record
+    with shift None. Shared by standing and the attendance views so they can
+    never disagree about who was absent."""
 
     today = today or timezone.localdate()
     event_ids = list(event_ids)
 
-    arrivals = defaultdict(set)  # (event, date) -> user ids checked in
-    for event_id, user_id, date in EventCheckIn.objects.filter(event_id__in=event_ids).values_list(
-        "event_id", "user_id", "date"
-    ):
-        arrivals[(event_id, date)].add(user_id)
-
     excuses = {
-        (event_id, user_id, date): note
-        for event_id, user_id, date, note in AbsenceExcuse.objects.filter(event_id__in=event_ids).values_list(
-            "event_id", "user_id", "date", "note"
+        (event_id, user_id, date, shift_id): note
+        for event_id, user_id, date, shift_id, note in AbsenceExcuse.objects.filter(event_id__in=event_ids).values_list(
+            "event_id", "user_id", "date", "shift_id", "note"
         )
     }
 
-    people = {}  # (event, date, user) -> {"oppgaver": set, "assigned": name|None}
+    people = {}  # (event, date, shift, user) -> what we know
 
-    def entry(event_id, date, user_id):
-        return people.setdefault((event_id, date, user_id), {"oppgaver": set(), "assigned": None})
+    def entry(event_id, date, shift_id, user_id, title):
+        return people.setdefault(
+            (event_id, date, shift_id, user_id),
+            {"title": title, "oppgaver": set(), "assigned": None, "checked_in": False},
+        )
 
-    for event_id, user_id, date, skill in ShiftSignup.objects.filter(event_id__in=event_ids).values_list(
-        "event_id", "user_id", "date", "oppgave_slot__skill__name"
+    fields = ("event_id", "user_id", "date", "shift_id", "shift__title")
+    for event_id, user_id, date, shift_id, title, skill in ShiftSignup.objects.filter(
+        event_id__in=event_ids
+    ).values_list(*fields, "oppgave_slot__skill__name"):
+        entry(event_id, date, shift_id, user_id, title)["oppgaver"].add(skill)
+    for event_id, user_id, date, shift_id, title, skill in Assignment.objects.filter(
+        event_id__in=event_ids
+    ).values_list(*fields, "oppgave_slot__skill__name"):
+        entry(event_id, date, shift_id, user_id, title)["assigned"] = skill
+    for event_id, user_id, date, shift_id, title in EventCheckIn.objects.filter(event_id__in=event_ids).values_list(
+        *fields
     ):
-        entry(event_id, date, user_id)["oppgaver"].add(skill)
-    for event_id, user_id, date, skill in Assignment.objects.filter(event_id__in=event_ids).values_list(
-        "event_id", "user_id", "date", "oppgave_slot__skill__name"
-    ):
-        entry(event_id, date, user_id)["assigned"] = skill
-    for (event_id, date), user_ids in arrivals.items():
-        for user_id in user_ids:
-            entry(event_id, date, user_id)
+        entry(event_id, date, shift_id, user_id, title)["checked_in"] = True
 
     records = []
-    for (event_id, date, user_id), info in people.items():
+    for (event_id, date, shift_id, user_id), info in people.items():
         signed_up = bool(info["oppgaver"] or info["assigned"])
-        checked_in = user_id in arrivals.get((event_id, date), ())
-        if checked_in:
+        excuse = excuses.get((event_id, user_id, date, shift_id), excuses.get((event_id, user_id, date, None)))
+        if info["checked_in"]:
             status = STATUS_ATTENDED if signed_up else STATUS_WALK_IN
         elif date >= today:
             status = STATUS_UPCOMING
-        elif (event_id, user_id, date) in excuses:
+        elif excuse is not None:
             status = STATUS_EXCUSED
         else:
             status = STATUS_NO_SHOW
@@ -109,13 +109,15 @@ def attendance_records(event_ids, today=None):
             {
                 "event": event_id,
                 "date": date,
+                "shift": shift_id,
+                "shift_title": info["title"],
                 "user": user_id,
                 "status": status,
                 "signed_up": signed_up,
-                "checked_in": checked_in,
+                "checked_in": info["checked_in"],
                 "oppgaver": sorted(o for o in info["oppgaver"] if o),
                 "assigned": info["assigned"],
-                "excuse_note": excuses.get((event_id, user_id, date), ""),
+                "excuse_note": excuse or "",
             }
         )
     return records

@@ -39,7 +39,7 @@ class MyScheduleTests(TestCase):
         self.assertEqual((data["checked_in_at"], data["assignments"]), (None, []))
 
     def test_shows_check_in_and_assignment(self):
-        EventCheckIn.objects.create(event=self.event, user=self.me, date=self.today)
+        EventCheckIn.objects.create(user=self.me, shift=self.kitchen.shift)
         Assignment.objects.create(oppgave_slot=self.kitchen, user=self.me, confirmed_by=self.admin)
         data = self.schedule()
         self.assertIsNotNone(data["checked_in_at"])

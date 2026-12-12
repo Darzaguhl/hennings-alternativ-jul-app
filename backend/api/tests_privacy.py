@@ -111,7 +111,7 @@ class LeaderSeesOwnTeamTests(PrivacyBase):
 
     def test_the_pool_holds_only_those_the_leader_can_place(self):
         for person in (self.mate, self.other):
-            EventCheckIn.objects.create(event=self.event, user=person, date=self.today)
+            EventCheckIn.objects.create(user=person, shift=self.shift)
         pool = self.get(self.leader, f"/api/events/{self.event.id}/pool/").data
         self.assertEqual([p["user"]["email"] for p in pool], ["mate@example.com"])
         self.assertEqual(len(self.get(self.door, f"/api/events/{self.event.id}/pool/").data), 2)
@@ -133,9 +133,9 @@ class StaffTests(PrivacyBase):
         )
 
     def test_check_in_staff_can_place_people(self):
-        EventCheckIn.objects.create(event=self.event, user=self.other, date=self.today)
+        EventCheckIn.objects.create(user=self.other, shift=self.shift)
         self.assertEqual(self.assign(self.door, self.other, self.hosting).status_code, 201)
 
     def test_a_volunteer_still_cannot(self):
-        EventCheckIn.objects.create(event=self.event, user=self.other, date=self.today)
+        EventCheckIn.objects.create(user=self.other, shift=self.shift)
         self.assertEqual(self.assign(self.stranger, self.other, self.hosting).status_code, 403)
