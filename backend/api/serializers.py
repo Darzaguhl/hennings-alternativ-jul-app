@@ -313,7 +313,7 @@ class EventSerializer(serializers.ModelSerializer):
             return Membership.ROLE_ADMIN
         if obj.is_checkin_staff(user):
             return Membership.ROLE_CHECKIN_STAFF
-        if obj.shifts.filter(leaders=user).exists():
+        if obj.oppgave_slots.filter(leaders=user).exists():
             return "shift_leader"
         return "volunteer"
 
@@ -420,14 +420,6 @@ class QRCodeSerializer(serializers.ModelSerializer):
 class ShiftSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     participants = UserSerializer(many=True, read_only=True)
-    leaders = UserSerializer(many=True, read_only=True)
-    leader_ids = serializers.PrimaryKeyRelatedField(
-        source="leaders",
-        queryset=User.objects.all(),
-        many=True,
-        write_only=True,
-        required=False,
-    )
     signup_count = serializers.IntegerField(read_only=True)
     assigned_count = serializers.IntegerField(read_only=True)
     is_full = serializers.BooleanField(read_only=True)
@@ -451,8 +443,6 @@ class ShiftSerializer(serializers.ModelSerializer):
             "is_critical",
             "is_understaffed",
             "created_by",
-            "leaders",
-            "leader_ids",
             "is_led_by_viewer",
             "participants",
             "signup_count",
@@ -538,6 +528,15 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
     signup_count = serializers.IntegerField(read_only=True)
     assigned_count = serializers.IntegerField(read_only=True)
     is_full = serializers.BooleanField(read_only=True)
+    leaders = UserSerializer(many=True, read_only=True)
+    leader_ids = serializers.PrimaryKeyRelatedField(
+        source="leaders",
+        queryset=User.objects.all(),
+        many=True,
+        write_only=True,
+        required=False,
+    )
+    is_led_by_viewer = serializers.SerializerMethodField()
 
     class Meta:
         model = OppgaveSlot
@@ -553,8 +552,18 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
             "signup_count",
             "assigned_count",
             "is_full",
+            "leaders",
+            "leader_ids",
+            "is_led_by_viewer",
         ]
         read_only_fields = ["event"]
+
+    def get_is_led_by_viewer(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        return any(leader.pk == user.pk for leader in obj.leaders.all())
 
 
 class ShiftSignupSerializer(serializers.ModelSerializer):
