@@ -15,6 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .privacy import sees_everyone, visible_ids
+from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_invite_email, send_password_setup_email
@@ -512,7 +513,7 @@ class UserViewSet(viewsets.ModelViewSet):
         # check-in staff, their own team for leaders, otherwise only yourself.
         # Filtering (rather than refusing) keeps /api/users/<own id>/ working.
         queryset = super().get_queryset()
-        if self.action in ("list", "retrieve") and not sees_everyone(self.request):
+        if self.action in ("list", "retrieve", "profile") and not sees_everyone(self.request):
             return queryset.filter(pk__in=visible_ids(self.request))
         return queryset
 
@@ -525,6 +526,22 @@ class UserViewSet(viewsets.ModelViewSet):
         if instance != self.request.user and not _is_any_event_admin(self.request.user):
             raise PermissionDenied("You can only delete your own account.")
         instance.delete()
+
+    @action(detail=True, methods=["get"], url_path="profile")
+    def profile(self, request, pk=None):
+        """Everything about one volunteer in one place, as much of it as the
+        viewer may see (see profile.py)."""
+
+        person = self.get_object()
+        is_admin = _is_any_event_admin(request.user)
+        return Response(
+            {
+                "user": MeSerializer(person, context={"request": request}).data,
+                # What they've said they'd like, e.g. from an imported list.
+                "wishes": [s.name for s in person.skills.all() if not s.is_flexible],
+                "events": volunteer_profile(person, request.user, is_admin=is_admin, is_staff=sees_everyone(request)),
+            }
+        )
 
     @action(detail=False, methods=["get"], url_path="me")
     def me(self, request):
