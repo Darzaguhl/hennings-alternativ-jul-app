@@ -12,6 +12,7 @@ opened at all):
 from django.db.models import Q
 
 from .models import Assignment, Commendation, Event, EventCheckIn, Rating, ShiftSignup, X1Signup
+from .placement import attended
 from .standing import attendance_records
 
 
@@ -21,7 +22,7 @@ def _name(user):
     return f"{user.first_name} {user.last_name}".strip() or user.email
 
 
-def _days(event, person, statuses):
+def _days(event, person, statuses, hide_plans):
     """The person's days on one event, each with the vakter on it."""
     days = {}
 
@@ -53,7 +54,8 @@ def _days(event, person, statuses):
     mine = {"event": event, "user": person}
     for signup in ShiftSignup.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill"):
         vakt(signup)["oppgaver"].append(signup.oppgave_slot.skill.name)
-    for placed in Assignment.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill"):
+    placements = Assignment.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill")
+    for placed in attended(placements) if hide_plans else placements:
         vakt(placed)["assigned"] = placed.oppgave_slot.skill.name
     for date, shift_id, title, start, end in EventCheckIn.objects.filter(**mine).values_list(
         "date", "shift_id", "shift__title", "shift__start_time", "shift__end_time"
@@ -132,7 +134,8 @@ def volunteer_profile(person, viewer, *, is_admin, is_staff):
             "year": event.year_label,
             "is_active": event.is_active,
             "x1": event.pk in x1,
-            "days": _days(event, person, statuses),
+            # Your own plan may still change, so it shows once you've arrived.
+            "days": _days(event, person, statuses, hide_plans=own and not is_admin),
             "ratings": [
                 {
                     "id": r.pk,

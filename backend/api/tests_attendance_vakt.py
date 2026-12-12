@@ -68,7 +68,7 @@ class PerVaktTests(VaktBase):
         second = self.check_in(self.evening, at(16))
         self.assertEqual((first.status_code, second.status_code), (201, 201), second.data)
         self.assertEqual(Assignment.objects.filter(user=self.me).count(), 2)
-        self.assertEqual(second.data["message"], "Sjekket inn til Vakt 8 og tildelt.")
+        self.assertEqual(second.data["message"], "Sjekket inn til Vakt 8. Skal til Oppgave.")
 
     def test_one_check_in_does_not_cover_the_other_vakter(self):
         self.check_in(self.morning, at(9))

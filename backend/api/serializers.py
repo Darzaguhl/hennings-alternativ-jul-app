@@ -23,6 +23,7 @@ from .models import (
     Skill,
     X1Signup,
 )
+from .placement import attended
 from .privacy import can_see, sees_everyone
 
 User = get_user_model()
@@ -68,10 +69,8 @@ class MeSerializer(UserSerializer):
     self-or-roster-viewer, see _can_view_roster), but never appropriate in
     the broadly-shared contexts plain UserSerializer is embedded in.
 
-    participation_years is derived, not stored -- an Assignment only ever
-    exists once a volunteer both checked in and was placed in an oppgave
-    (see _resolve_checkin), so its mere existence across past events *is*
-    "participated that year." Lets the signup page's returning-volunteer
+    participation_years is derived, not stored: the events where the volunteer
+    was placed in an oppgave and turned up (see placement.attended). Lets the signup page's returning-volunteer
     login show real history instead of a self-reported (and easily wrong)
     field."""
 
@@ -89,7 +88,7 @@ class MeSerializer(UserSerializer):
         return data
 
     def get_participation_years(self, obj):
-        years = {a.event.year_label for a in obj.assignments.select_related("event")}
+        years = {a.event.year_label for a in attended(obj.assignments.select_related("event"))}
         return sorted(years)
 
 
@@ -587,6 +586,7 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
             "skill_name",
             "is_flexible",
             "capacity",
+            "min_count",
             "signup_count",
             "assigned_count",
             "is_full",

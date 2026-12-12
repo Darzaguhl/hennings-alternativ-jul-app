@@ -457,6 +457,9 @@ class OppgaveSlot(models.Model):
     capacity = models.PositiveIntegerField(
         null=True, blank=True, help_text="Maximum volunteers for this oppgave on this vakt. Blank = no limit."
     )
+    min_count = models.PositiveIntegerField(
+        null=True, blank=True, help_text="How many are needed. Only shown when planning; it stops nothing."
+    )
     leaders = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         related_name="slots_led",
