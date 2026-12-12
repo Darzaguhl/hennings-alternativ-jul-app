@@ -1327,7 +1327,9 @@ class MeParticipationYearsTests(TestCase):
             start_time=datetime.time(13, 0), end_time=datetime.time(23, 0), created_by=organizer,
         )
         Assignment.objects.create(oppgave_slot=make_slot(shift_2024), user=volunteer, confirmed_by=organizer)
+        EventCheckIn.objects.create(user=volunteer, shift=shift_2024)
         Assignment.objects.create(oppgave_slot=make_slot(shift_2025), user=volunteer, confirmed_by=organizer)
+        EventCheckIn.objects.create(user=volunteer, shift=shift_2025)
 
         client = APIClient()
         client.force_authenticate(user=volunteer)
@@ -2784,11 +2786,13 @@ class OppgaveHistoryTests(TestCase):
             ShiftSignup.objects.create(oppgave_slot=kitchen_2026_slot, user=v)
         for v in volunteers_2026[:2]:
             Assignment.objects.create(oppgave_slot=kitchen_2026_slot, user=v, confirmed_by=self.organizer)
+            EventCheckIn.objects.create(user=v, shift=kitchen_2026_slot.shift)
 
         volunteers_2027 = [User.objects.create_user(username=f"v2027-{i}", password="pw") for i in range(2)]
         for v in volunteers_2027:
             ShiftSignup.objects.create(oppgave_slot=kitchen_2027_slot, user=v)
             Assignment.objects.create(oppgave_slot=kitchen_2027_slot, user=v, confirmed_by=self.organizer)
+            EventCheckIn.objects.create(user=v, shift=kitchen_2027_slot.shift)
 
         hosting_volunteers = [User.objects.create_user(username=f"h2027-{i}", password="pw") for i in range(3)]
         for v in hosting_volunteers:

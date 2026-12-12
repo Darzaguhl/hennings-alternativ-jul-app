@@ -15,6 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .checkin import choose_vakt, running_or_today
+from .placement import attended, board
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
@@ -379,10 +380,17 @@ def _resolve_checkin(event, user, performed_by, shift=None):
         EventCheckIn.objects.get_or_create(event=event, user=user, date=timezone.localdate(), shift=None)
         return {"status": "pending_pool", "reason": "no_candidates", "shift": None, "candidates": []}
 
-    EventCheckIn.objects.get_or_create(user=user, shift=shift, defaults={"event": event, "date": shift.date})
+    _, arrived_now = EventCheckIn.objects.get_or_create(
+        user=user, shift=shift, defaults={"event": event, "date": shift.date}
+    )
 
-    if Assignment.objects.filter(user=user, shift=shift).exists():
-        return {"status": "already_assigned", "shift": shift}
+    planned = Assignment.objects.filter(user=user, shift=shift).select_related("oppgave_slot__skill").first()
+    if planned:
+        return {
+            "status": "assigned" if arrived_now else "already_assigned",
+            "shift": shift,
+            "oppgave": planned.oppgave_slot.skill.name,
+        }
 
     candidates = list(
         ShiftSignup.objects.filter(user=user, shift=shift).select_related("shift", "oppgave_slot", "oppgave_slot__skill")
@@ -394,9 +402,10 @@ def _resolve_checkin(event, user, performed_by, shift=None):
     # Auto-resolve only when there's exactly one candidate on this vakt.
     # "Hva som helst" is never auto-assigned: the point is that someone picks
     # what they should do.
-    if len(candidates) == 1 and not shift.is_critical and not candidates[0].oppgave_slot.skill.is_flexible:
-        Assignment.objects.create(oppgave_slot=candidates[0].oppgave_slot, user=user, confirmed_by=performed_by)
-        return {"status": "assigned", "shift": shift}
+    only = candidates[0].oppgave_slot
+    if len(candidates) == 1 and not shift.is_critical and not only.skill.is_flexible and _has_room(only):
+        Assignment.objects.create(oppgave_slot=only, user=user, confirmed_by=performed_by)
+        return {"status": "assigned", "shift": shift, "oppgave": only.skill.name}
 
     return {"status": "pending_pool", "reason": "needs_admin_review", "shift": shift, "candidates": candidates}
 
@@ -411,11 +420,12 @@ def _checkin_response(attendee, result, request):
     }
     status_code = status.HTTP_200_OK
     where = f" til {shift.title}" if shift else ""
+    payload["oppgave"] = result.get("oppgave")
 
     if result["status"] == "already_assigned":
-        payload["message"] = f"Allerede sjekket inn{where} og tildelt."
+        payload["message"] = f"Allerede sjekket inn{where}. Skal til {result['oppgave']}."
     elif result["status"] == "assigned":
-        payload["message"] = f"Sjekket inn{where} og tildelt."
+        payload["message"] = f"Sjekket inn{where}. Skal til {result['oppgave']}."
         status_code = status.HTTP_201_CREATED
     else:  # pending_pool
         payload["candidates"] = ShiftSignupSerializer(result["candidates"], many=True, context={"request": request}).data
@@ -442,8 +452,8 @@ def oppgave_history(request):
     years instead of tracking the oppgave itself.
 
     The gap between signups and assigned is no-shows -- signing up doesn't
-    mean showing up, and Assignment only happens at check-in time (see
-    _resolve_checkin). fill_rate is assigned/signups; oversubscription_
+    mean showing up, so only placements the person turned up for count (see
+    placement.attended). fill_rate is assigned/signups; oversubscription_
     factor is its inverse, i.e. roughly how many signups to accept per
     seat you actually want filled, based on history. Only meaningful once
     a few years of real data exist -- with one or two, it's a rough
@@ -454,7 +464,9 @@ def oppgave_history(request):
 
     slots = OppgaveSlot.objects.select_related("event", "skill").annotate(
         signup_total=Count("signups", distinct=True),
-        assigned_total=Count("assignments", distinct=True),
+        assigned_total=Count(
+            "assignments", filter=Q(assignments__in=attended(Assignment.objects.all())), distinct=True
+        ),
     )
 
     groups: dict = {}
@@ -799,6 +811,10 @@ class EventViewSet(viewsets.ModelViewSet):
                 "is_flexible": slot.skill.is_flexible,
             }
 
+        arrived_on = set(
+            EventCheckIn.objects.filter(event=event, user=request.user).values_list("shift_id", flat=True)
+        )
+
         def mine(model):
             return (
                 model.objects.filter(event=event, user=request.user)
@@ -821,7 +837,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
                 "signups": [entry(s) for s in mine(ShiftSignup)],
-                "assignments": [entry(a) for a in mine(Assignment)],
+                "assignments": [entry(a) for a in mine(Assignment) if a.shift_id in arrived_on],
             }
         )
 
@@ -1385,6 +1401,95 @@ class ShiftViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Only an admin can delete this vakt.")
         instance.delete()
 
+    def _planner(self, shift):
+        """(may open the board, may place anyone)."""
+        runs_the_door = shift.event.is_checkin_staff(self.request.user)
+        return runs_the_door or shift.is_led_by(self.request.user), runs_the_door
+
+    @action(detail=True, methods=["get"], url_path="board")
+    def board(self, request, pk=None):
+        """Who has signed up for this vakt and where each one is placed."""
+        shift = self.get_object()
+        allowed, runs_the_door = self._planner(shift)
+        if not allowed:
+            return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(board(shift, request.user, runs_the_door=runs_the_door))
+
+    @action(detail=True, methods=["post"], url_path="place")
+    def place(self, request, pk=None):
+        """POST {user_ids: [...], slot: id | null}: put people on an oppgave of
+        this vakt, or take them off. All of them or none.
+
+        Admins and check-in staff may move anyone. An oppgave leader may take
+        unplaced people into their own oppgave and release their own."""
+
+        shift = self.get_object()
+        allowed, runs_the_door = self._planner(shift)
+        if not allowed:
+            return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
+
+        user_ids = request.data.get("user_ids")
+        if not isinstance(user_ids, list) or not user_ids or not all(isinstance(i, int) for i in user_ids):
+            return Response({"detail": "user_ids må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
+        user_ids = list(dict.fromkeys(user_ids))
+
+        slot = None
+        if request.data.get("slot") is not None:
+            slot = get_object_or_404(
+                OppgaveSlot.objects.select_related("skill"), pk=request.data["slot"], shift=shift
+            )
+            if slot.skill.is_flexible:
+                return Response({"detail": "Velg en bestemt oppgave."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Only people who belong to this vakt.
+        known = set(ShiftSignup.objects.filter(shift=shift).values_list("user_id", flat=True))
+        known |= set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
+        arrivals = EventCheckIn.objects.filter(Q(shift=shift) | Q(shift=None, event=shift.event, date=shift.date))
+        known |= set(arrivals.values_list("user_id", flat=True))
+        if not set(user_ids) <= known:
+            return Response({"detail": "Noen av dem hører ikke til denne vakten."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            # Lock the vakt, so two planners can't both take the last place.
+            Shift.objects.select_for_update().get(pk=shift.pk)
+            current = {
+                a.user_id: a
+                for a in Assignment.objects.filter(shift=shift, user_id__in=user_ids).select_related("oppgave_slot")
+            }
+            if not runs_the_door:
+                if slot and not slot.is_led_by(request.user):
+                    return Response({"detail": "Du kan bare plassere på dine egne oppgaver."}, status=403)
+                if any(not a.oppgave_slot.is_led_by(request.user) for a in current.values()):
+                    return Response(
+                        {"detail": "Noen er plassert på en oppgave du ikke leder. Be en admin flytte dem."}, status=403
+                    )
+
+            if slot is None:
+                for assignment in current.values():
+                    assignment.delete()
+                return Response({"placed": 0, "removed": len(current)})
+
+            moving = [i for i in user_ids if i not in current or current[i].oppgave_slot_id != slot.pk]
+            if slot.capacity is not None and slot.assignments.count() + len(moving) > slot.capacity:
+                free = max(slot.capacity - slot.assignments.count(), 0)
+                return Response(
+                    {"detail": f"Det er bare plass til {free} til på {slot.skill.name}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            for user_id in moving:
+                assignment = current.get(user_id) or Assignment(user_id=user_id)
+                assignment.oppgave_slot = slot
+                assignment.confirmed_by = request.user
+                assignment.save()
+            # Someone who turned up with no vakt now has one.
+            for checkin in EventCheckIn.objects.filter(
+                event=shift.event, date=shift.date, shift=None, user_id__in=moving
+            ):
+                checkin.shift = shift
+                checkin.save()
+
+        return Response({"placed": len(moving), "removed": 0})
+
     @action(detail=True, methods=["get"], url_path="assignments")
     def assignments(self, request, pk=None):
         shift = self.get_object()
@@ -1511,6 +1616,9 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         deleted, _ = ShiftSignup.objects.filter(oppgave_slot=oppgave_slot, user=request.user).delete()
         if not deleted:
             return Response({"detail": "Not signed up for this oppgave."}, status=status.HTTP_400_BAD_REQUEST)
+        mine = {"shift": oppgave_slot.shift, "user": request.user}
+        if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
+            Assignment.objects.filter(**mine).delete()
         return Response(OppgaveSlotSerializer(oppgave_slot, context={"request": request}).data)
 
     @action(detail=True, methods=["post"], url_path="cancel-assignment")
