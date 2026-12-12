@@ -229,8 +229,8 @@ class Membership(models.Model):
     else (vakter, check-in staff, pool/assignment) but can't create or
     remove other admins/owners, so no single compromised or careless
     admin account can lock out the rest. Oppgave-level leadership is
-    scoped per-Shift instead (see Shift.leaders), since a leader's authority
-    doesn't extend to the whole event.
+    scoped per oppgave on a vakt instead (see OppgaveSlot.leaders), since a
+    leader's authority doesn't extend to the whole event.
     """
 
     ROLE_OWNER = "owner"
@@ -401,12 +401,6 @@ class Shift(models.Model):
         on_delete=models.CASCADE,
         related_name="shifts_created",
     )
-    leaders = models.ManyToManyField(
-        settings.AUTH_USER_MODEL,
-        related_name="shifts_led",
-        blank=True,
-        help_text="Oppgave leaders: can edit this shift and assign its pool candidates.",
-    )
     participants = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         through="ShiftSignup",
@@ -441,7 +435,8 @@ class Shift(models.Model):
         return self.min_capacity is not None and self.assigned_count < self.min_capacity
 
     def is_led_by(self, user) -> bool:
-        return user.is_authenticated and self.leaders.filter(pk=user.pk).exists()
+        """Whether the user leads any oppgave on this vakt."""
+        return user.is_authenticated and self.oppgave_slots.filter(leaders=user).exists()
 
 
 class OppgaveSlot(models.Model):
@@ -462,6 +457,12 @@ class OppgaveSlot(models.Model):
     capacity = models.PositiveIntegerField(
         null=True, blank=True, help_text="Maximum volunteers for this oppgave on this vakt. Blank = no limit."
     )
+    leaders = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        related_name="slots_led",
+        blank=True,
+        help_text="Oppgave leaders: can assign people to this oppgave on this vakt and follow up that team.",
+    )
 
     class Meta:
         unique_together = ("shift", "skill")
@@ -473,6 +474,9 @@ class OppgaveSlot(models.Model):
 
     def __str__(self) -> str:
         return f"{self.skill} — {self.shift}"
+
+    def is_led_by(self, user) -> bool:
+        return user.is_authenticated and self.leaders.filter(pk=user.pk).exists()
 
     @property
     def signup_count(self) -> int:

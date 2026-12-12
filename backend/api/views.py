@@ -323,7 +323,7 @@ def _rank_candidates(signups):
 def _can_view_pool(event, user) -> bool:
     if event.is_checkin_staff(user):
         return True
-    return Shift.objects.filter(event=event, leaders=user).exists()
+    return OppgaveSlot.objects.filter(event=event, leaders=user).exists()
 
 
 def _is_any_event_admin(user) -> bool:
@@ -360,7 +360,7 @@ def _can_view_roster(user) -> bool:
         return True
     if Membership.objects.filter(user=user, role=Membership.ROLE_CHECKIN_STAFF).exists():
         return True
-    return Shift.objects.filter(leaders=user).exists()
+    return OppgaveSlot.objects.filter(leaders=user).exists()
 
 
 def _revoke_all_sessions_for(user) -> None:
@@ -842,9 +842,9 @@ class EventViewSet(viewsets.ModelViewSet):
             # those vakter, not only the ones they signed up for.
             flexible_shift_ids = {c.shift_id for c in candidates if c.oppgave_slot.skill.is_flexible}
             open_slots = _neediest_first(
-                OppgaveSlot.objects.filter(shift_id__in=flexible_shift_ids, skill__is_flexible=False).select_related(
-                    "shift", "skill"
-                )
+                OppgaveSlot.objects.filter(shift_id__in=flexible_shift_ids, skill__is_flexible=False)
+                .select_related("shift", "skill")
+                .prefetch_related("leaders")
             )
             suggestion = ranked[0].oppgave_slot if ranked else None
             if suggestion is not None and suggestion.skill.is_flexible:
@@ -880,9 +880,9 @@ class EventViewSet(viewsets.ModelViewSet):
         oppgave_slot = get_object_or_404(OppgaveSlot, pk=oppgave_slot_id, event=event)
         shift = oppgave_slot.shift
 
-        if not (event.is_admin(request.user) or shift.is_led_by(request.user)):
+        if not (event.is_admin(request.user) or oppgave_slot.is_led_by(request.user)):
             return Response(
-                {"detail": "Only an admin or this vakt's leader can assign it."},
+                {"detail": "Only an admin or this oppgave's leader can assign it."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -913,7 +913,7 @@ class EventViewSet(viewsets.ModelViewSet):
     def memberships(self, request, pk=None):
         """List (GET) or add (POST) owner/admin/check-in-staff roles
         for this event. Oppgave leadership isn't managed here — see
-        Shift.leaders.
+        OppgaveSlot.leaders.
 
         Granting owner or admin requires being an owner yourself, so no
         single admin can unilaterally create more admins or lock
@@ -1164,7 +1164,7 @@ def _oppgave_choice_refusal(user, slot):
 
 
 class ShiftViewSet(viewsets.ModelViewSet):
-    queryset = Shift.objects.select_related("event", "created_by").prefetch_related("participants", "leaders")
+    queryset = Shift.objects.select_related("event", "created_by").prefetch_related("participants", "oppgave_slots__leaders")
     serializer_class = ShiftSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -1182,12 +1182,9 @@ class ShiftViewSet(viewsets.ModelViewSet):
         serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer):
-        shift = self.get_object()
-        is_admin = shift.event.is_admin(self.request.user)
-        if not (is_admin or shift.is_led_by(self.request.user)):
-            raise PermissionDenied("Only an admin or this vakt's leader can edit it.")
-        if "leaders" in serializer.validated_data and not is_admin:
-            raise PermissionDenied("Only an admin can change this vakt's leaders.")
+        # Leaders are per oppgave, so none of them owns the vakt itself.
+        if not self.get_object().event.is_admin(self.request.user):
+            raise PermissionDenied("Only an admin can edit vakter.")
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -1198,14 +1195,17 @@ class ShiftViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"], url_path="assignments")
     def assignments(self, request, pk=None):
         shift = self.get_object()
-        if not (shift.event.is_admin(request.user) or shift.is_led_by(request.user)):
+        is_admin = shift.event.is_admin(request.user)
+        if not (is_admin or shift.is_led_by(request.user)):
             return Response(
-                {"detail": "Only an admin or this vakt's leader can view assignments."},
+                {"detail": "Only an admin or an oppgave leader on this vakt can view assignments."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        serializer = AssignmentSerializer(
-            shift.assignments.select_related("user", "confirmed_by"), many=True, context={"request": request}
-        )
+        assignments = shift.assignments.select_related("user", "confirmed_by")
+        if not is_admin:
+            # A leader sees their own team, not the whole vakt.
+            assignments = assignments.filter(oppgave_slot__leaders=request.user)
+        serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
         return Response(serializer.data)
 
 
@@ -1215,7 +1215,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
     ShiftViewSet) since a volunteer expresses interest in a specific
     oppgave on a vakt, not just the vakt itself."""
 
-    queryset = OppgaveSlot.objects.select_related("event", "shift", "skill")
+    queryset = OppgaveSlot.objects.select_related("event", "shift", "skill").prefetch_related("leaders")
     serializer_class = OppgaveSlotSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -1596,7 +1596,7 @@ class CommendationViewSet(viewsets.ModelViewSet):
     each leader's own flags, so a flagged volunteer -- or any other
     volunteer -- gets an empty list, never someone's flag on them.
 
-    A leader can flag only someone with a confirmed Assignment on a vakt
+    A leader can flag only someone with a confirmed Assignment on an oppgave
     they lead (admins: anyone assigned on their event's vakter). Flags are
     raised during the event, so there's no date window enforced here."""
 
@@ -1625,14 +1625,17 @@ class CommendationViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        if not (shift.event.is_admin(requester) or shift.is_led_by(requester)):
-            raise PermissionDenied("Only an admin or this vakt's leader can flag someone.")
+        is_admin = shift.event.is_admin(requester)
+        if not (is_admin or shift.is_led_by(requester)):
+            raise PermissionDenied("Only an admin or this oppgave's leader can flag someone.")
         if person.pk == requester.pk:
             raise ValidationError("You can't flag yourself.")
 
         assignment = Assignment.objects.filter(shift=shift, user=person).select_related("oppgave_slot").first()
         if not assignment:
             raise ValidationError("That person isn't assigned to this vakt.")
+        if not (is_admin or assignment.oppgave_slot.is_led_by(requester)):
+            raise PermissionDenied("That person isn't on an oppgave you lead.")
 
         serializer.save(event=shift.event, oppgave_slot=assignment.oppgave_slot, flagged_by=requester)
 
@@ -1656,10 +1659,10 @@ class RatingViewSet(viewsets.ModelViewSet):
     """Post-event ratings of volunteers -- see Rating. Internal only: the
     queryset is scoped to event admins (everything on their events), each
     rater's own ratings and, when the event's rating_visibility is "team",
-    ratings on vakter the viewer leads. A rated volunteer -- or anyone else
+    ratings on oppgaver the viewer leads. A rated volunteer -- or anyone else
     -- gets an empty list, never a rating of themselves.
 
-    A leader can rate only someone with an Assignment on a vakt they lead
+    A leader can rate only someone with an Assignment on an oppgave they lead
     (admins: anyone assigned on their event's vakter), and only once per
     vakt -- edit the existing rating to change it."""
 
@@ -1675,7 +1678,7 @@ class RatingViewSet(viewsets.ModelViewSet):
         queryset = Rating.objects.select_related("user", "rated_by", "shift", "oppgave_slot__skill").filter(
             Q(event_id__in=admin_event_ids)
             | Q(rated_by=user)
-            | Q(event__rating_visibility=Event.RATING_VISIBILITY_TEAM, shift__leaders=user)
+            | Q(event__rating_visibility=Event.RATING_VISIBILITY_TEAM, oppgave_slot__leaders=user)
         ).distinct()
 
         params = self.request.query_params
@@ -1690,14 +1693,17 @@ class RatingViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        if not (shift.event.is_admin(requester) or shift.is_led_by(requester)):
-            raise PermissionDenied("Only an admin or this vakt's leader can rate someone.")
+        is_admin = shift.event.is_admin(requester)
+        if not (is_admin or shift.is_led_by(requester)):
+            raise PermissionDenied("Only an admin or this oppgave's leader can rate someone.")
         if person.pk == requester.pk:
             raise ValidationError("You can't rate yourself.")
 
         assignment = Assignment.objects.filter(shift=shift, user=person).select_related("oppgave_slot").first()
         if not assignment:
             raise ValidationError("That person isn't assigned to this vakt.")
+        if not (is_admin or assignment.oppgave_slot.is_led_by(requester)):
+            raise PermissionDenied("That person isn't on an oppgave you lead.")
         if Rating.objects.filter(shift=shift, user=person, rated_by=requester).exists():
             raise ValidationError("You have already rated this person on this vakt -- edit the existing rating.")
 

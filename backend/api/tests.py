@@ -1560,7 +1560,7 @@ class RosterVisibilityTests(TestCase):
             end_time=datetime.time(22, 0),
             created_by=self.owner,
         )
-        shift.leaders.add(self.leader)
+        make_slot(shift).leaders.add(self.leader)
         self.client = APIClient()
 
     def test_plain_volunteer_only_sees_themselves_in_the_list(self):
@@ -2111,7 +2111,6 @@ class MembershipRolesTests(TestCase):
             end_time=datetime.time(22, 0),
             created_by=self.admin,
         )
-        self.kitchen.leaders.add(self.leader)
         self.hosting = Shift.objects.create(
             event=self.event,
             title="Vertskap",
@@ -2122,6 +2121,7 @@ class MembershipRolesTests(TestCase):
         )
         self.kitchen_slot = make_slot(self.kitchen)
         self.hosting_slot = make_slot(self.hosting)
+        self.kitchen_slot.leaders.add(self.leader)
 
     def test_creator_is_auto_admin(self):
         self.assertTrue(self.event.is_admin(self.admin))
@@ -2181,17 +2181,17 @@ class MembershipRolesTests(TestCase):
         response = client.get(f"/api/events/{self.event.id}/pool/")
         self.assertEqual(response.status_code, 200)
 
-    def test_leader_can_edit_their_shift_but_not_reassign_leaders(self):
+    def test_leader_cannot_edit_the_vakt_or_the_leaders(self):
         client = APIClient()
         client.force_authenticate(user=self.leader)
 
-        ok = client.patch(f"/api/shifts/{self.kitchen.id}/", {"capacity": 5}, format="json")
-        self.assertEqual(ok.status_code, 200)
+        vakt = client.patch(f"/api/shifts/{self.kitchen.id}/", {"capacity": 5}, format="json")
+        self.assertEqual(vakt.status_code, 403)
 
-        denied = client.patch(
-            f"/api/shifts/{self.kitchen.id}/", {"leader_ids": [self.volunteer.id]}, format="json"
+        leaders = client.patch(
+            f"/api/oppgave-slots/{self.kitchen_slot.id}/", {"leader_ids": [self.volunteer.id]}, format="json"
         )
-        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(leaders.status_code, 403)
 
     def test_leader_cannot_create_new_shifts(self):
         client = APIClient()
@@ -3025,10 +3025,10 @@ class CommendationTests(TestCase):
             event=self.event, title="Vertskap", date=today,
             start_time=datetime.time(18, 0), end_time=datetime.time(22, 0), created_by=self.organizer,
         )
-        self.shift.leaders.add(self.leader)
-        self.other_shift.leaders.add(self.other_leader)
         self.slot = make_slot(self.shift, skill_name="Kokk")
         self.other_slot = make_slot(self.other_shift, skill_name="Vert")
+        self.slot.leaders.add(self.leader)
+        self.other_slot.leaders.add(self.other_leader)
         Assignment.objects.create(oppgave_slot=self.slot, user=self.volunteer, confirmed_by=self.organizer)
         self.client = APIClient()
 
@@ -3195,10 +3195,10 @@ class RatingTests(TestCase):
             event=self.event, title="Vertskap", date=today + datetime.timedelta(days=1),
             start_time=datetime.time(18, 0), end_time=datetime.time(22, 0), created_by=self.organizer,
         )
-        self.shift.leaders.add(self.leader, self.co_leader)
-        self.second_shift.leaders.add(self.other_leader)
         self.slot = make_slot(self.shift, skill_name="Kokk")
         self.second_slot = make_slot(self.second_shift, skill_name="Vert")
+        self.slot.leaders.add(self.leader, self.co_leader)
+        self.second_slot.leaders.add(self.other_leader)
         Assignment.objects.create(oppgave_slot=self.slot, user=self.volunteer, confirmed_by=self.organizer)
         Assignment.objects.create(oppgave_slot=self.second_slot, user=self.volunteer, confirmed_by=self.organizer)
         self.client = APIClient()
@@ -3677,7 +3677,7 @@ class StandingTests(TestCase):
 
     def test_non_admins_get_an_empty_list_and_404(self):
         self._worked(self.volunteer, showed_up=True)
-        self.event.shifts.first().leaders.add(self.leader)
+        self.event.oppgave_slots.first().leaders.add(self.leader)
 
         for who in (self.leader, self.volunteer):
             self.client.force_authenticate(user=who)
@@ -5082,7 +5082,7 @@ class CrmApiTests(TestCase):
             event=event, title="Kjøkken", date=datetime.date.today(),
             start_time=datetime.time(18, 0), end_time=datetime.time(22, 0), created_by=self.admin,
         )
-        shift.leaders.add(self.leader)
+        make_slot(shift).leaders.add(self.leader)
         self.client = APIClient()
         self.client.force_authenticate(user=self.admin)
 
