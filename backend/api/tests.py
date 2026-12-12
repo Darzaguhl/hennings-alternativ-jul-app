@@ -1593,11 +1593,12 @@ class RosterVisibilityTests(TestCase):
         ids = {u["id"] for u in response.data}
         self.assertIn(self.volunteer_a.id, ids)
 
-    def test_oppgave_leader_sees_the_full_roster(self):
+    def test_oppgave_leader_sees_only_their_own_team(self):
+        slot = OppgaveSlot.objects.get(leaders=self.leader)
+        ShiftSignup.objects.create(oppgave_slot=slot, user=self.volunteer_a)
         self.client.force_authenticate(user=self.leader)
         response = self.client.get("/api/users/")
-        ids = {u["id"] for u in response.data}
-        self.assertIn(self.volunteer_a.id, ids)
+        self.assertEqual({u["id"] for u in response.data}, {self.leader.id, self.volunteer_a.id})
 
 
 class OwnershipEnforcementRegressionTests(TestCase):
