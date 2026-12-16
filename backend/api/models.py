@@ -1044,10 +1044,14 @@ class SocialIdentity(models.Model):
 
     Looked up by (provider, subject), not e-mail: a person can change their
     address at the provider without losing access, and nobody can claim an
-    identity by registering an address. One identity per provider per user.
+    identity by registering an address. One identity per provider per user (several for Azure sign-in).
     """
 
-    PROVIDER_CHOICES = (("google", "Google"), ("microsoft", "Microsoft"))
+    PROVIDER_CHOICES = (
+        ("google", "Google"),
+        ("microsoft", "Microsoft"),
+        ("entra", "Azure sign-in (Google, Apple, Meta, e-mail code)"),
+    )
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="social_identities")
     provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES)
@@ -1058,7 +1062,13 @@ class SocialIdentity(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["provider", "subject"], name="unique_social_identity_subject"),
-            models.UniqueConstraint(fields=["user", "provider"], name="unique_social_identity_per_provider"),
+            # One per provider -- except Azure sign-in, where signing in with Google and later with Apple
+            # makes two different Azure users for the same person.
+            models.UniqueConstraint(
+                fields=["user", "provider"],
+                condition=~models.Q(provider="entra"),
+                name="unique_social_identity_per_provider",
+            ),
         ]
 
     def __str__(self) -> str:

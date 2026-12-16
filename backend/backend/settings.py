@@ -279,6 +279,22 @@ GOOGLE_OAUTH_EXTRA_CLIENT_IDS = [
 # redirect URI per client (SPA for web/dashboard, mobile for the app).
 MICROSOFT_OAUTH_CLIENT_ID = os.environ.get("MICROSOFT_OAUTH_CLIENT_ID", "").strip()
 
+# Azure sign-in: one Microsoft Entra External ID tenant in front of Google, Apple, Meta and an
+# e-mail code (see docs/azure-login-setup.md). Leave the client ID unset to switch it off.
+ENTRA_TENANT_ID = os.environ.get("ENTRA_TENANT_ID", "").strip()
+ENTRA_TENANT_SUBDOMAIN = os.environ.get("ENTRA_TENANT_SUBDOMAIN", "").strip()
+ENTRA_CLIENT_ID = os.environ.get("ENTRA_CLIENT_ID", "").strip()
+# Which sign-in methods vouch for the e-mail address (the token's `idp` claim, lower-cased), e.g.
+# "google.com,apple.com". Empty = none: nobody is matched to an existing account by e-mail until
+# this is set from a real token. A federated method not listed (Meta, say) can still sign in as a
+# NEW account only if it is linked already -- see api/social.py.
+ENTRA_TRUSTED_IDPS = [
+    i.strip().lower() for i in os.environ.get("ENTRA_TRUSTED_IDPS", "").split(",") if i.strip()
+]
+# Whether a token with no `idp` claim (a local account made with an e-mail code) counts as a
+# verified e-mail. Off until the claim has been checked against a real token.
+ENTRA_LOCAL_EMAIL_VERIFIED = os.environ.get("ENTRA_LOCAL_EMAIL_VERIFIED", "") == "1"
+
 
 # Push notifications go out through Expo's push service, and only when this is on
 # (Render sets it); local runs and tests never send anything.
