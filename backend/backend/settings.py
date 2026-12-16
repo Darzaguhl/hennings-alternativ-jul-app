@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -282,3 +283,9 @@ MICROSOFT_OAUTH_CLIENT_ID = os.environ.get("MICROSOFT_OAUTH_CLIENT_ID", "").stri
 # Push notifications go out through Expo's push service, and only when this is on
 # (Render sets it); local runs and tests never send anything.
 PUSH_ENABLED = os.environ.get("PUSH_ENABLED", "") == "1"
+
+# Django's default password hasher is slow on purpose (about 0.6 s per password), and the
+# tests create hundreds of users: that was ~13 minutes of a ~15 second suite. A fast hasher
+# is used only while running the tests, never anywhere else.
+if "test" in sys.argv:
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
