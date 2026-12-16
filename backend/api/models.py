@@ -583,6 +583,53 @@ class StaffingStandard(models.Model):
         return f"{self.skill} · {self.profile} · {self.minimum}/{self.target}"
 
 
+class HelpRequest(models.Model):
+    """«Hent hjelp»: an oppgave leader says their oppgave needs more people now.
+    Other leaders or an admin answer by sending someone across (a HelpMove). It
+    stays open until enough have been sent or someone closes it."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="help_requests")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="help_requests")
+    oppgave_slot = models.ForeignKey(OppgaveSlot, on_delete=models.CASCADE, related_name="help_requests")
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="help_requests"
+    )
+    needed = models.PositiveSmallIntegerField(help_text="How many more people are needed.")
+    note = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            # One open request per oppgave: asking again changes it.
+            models.UniqueConstraint(
+                fields=["oppgave_slot"], condition=models.Q(closed_at__isnull=True), name="one_open_help_per_slot"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Hjelp til {self.oppgave_slot} ({self.needed})"
+
+    @property
+    def is_open(self) -> bool:
+        return self.closed_at is None
+
+
+class HelpMove(models.Model):
+    """One person sent across to answer a HelpRequest."""
+
+    request = models.ForeignKey(HelpRequest, on_delete=models.CASCADE, related_name="moves")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="help_moves")
+    # Where they came from; blank when they were waiting with no oppgave.
+    from_slot = models.ForeignKey(OppgaveSlot, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+
 class ShiftSignup(models.Model):
     """A user's expressed interest in doing a given oppgave on its day.
 
