@@ -1,0 +1,105 @@
+"""The vakt that is running now: who is at which station.
+
+Three levels of "there": expected (signed up or placed), arrived (checked in at
+the door) and på plass (said, or a leader said, that they are at their station).
+"på plass" depends on the event. By default it is implicit: checked in and
+placed is enough. When the event asks for a check-in at the station it is
+explicit, and on the honor system: nobody verifies it."""
+
+import datetime
+from collections import defaultdict
+
+from django.utils import timezone
+
+from .models import Assignment, EventCheckIn, ShiftSignup, User
+from .placement import _name
+
+
+def window(shift):
+    """When the vakt starts and ends. One that ends before it starts runs past midnight."""
+    zone = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.datetime.combine(shift.date, shift.start_time), zone)
+    end_day = shift.date if shift.end_time > shift.start_time else shift.date + datetime.timedelta(days=1)
+    return start, timezone.make_aware(datetime.datetime.combine(end_day, shift.end_time), zone)
+
+
+def current_shift(shifts, now=None):
+    """The vakt running now (the latest to start, if two overlap), else the next
+    one to start, else None."""
+    now = now or timezone.now()
+    running = [s for s in shifts if window(s)[0] <= now <= window(s)[1]]
+    if running:
+        return max(running, key=lambda s: window(s)[0])
+    coming = [s for s in shifts if window(s)[0] > now]
+    return min(coming, key=lambda s: window(s)[0]) if coming else None
+
+
+def live(shift, viewer, *, runs_the_door):
+    """Every oppgave of the vakt as a station. Admins and check-in staff see the
+    people at all of them; a leader sees the people at their own, and only
+    numbers for the rest."""
+    slots = [s for s in shift.oppgave_slots.select_related("skill").prefetch_related("leaders") if not s.skill.is_flexible]
+    led = {s.pk for s in slots if any(u.pk == viewer.pk for u in s.leaders.all())}
+
+    explicit = shift.event.station_checkin
+    arrived_ids = set(EventCheckIn.objects.filter(shift=shift).values_list("user_id", flat=True))
+
+    def at_station(assignment):
+        # Implicit: arriving is enough. Explicit: they, or a leader, said so.
+        return assignment.user_id in arrived_ids if not explicit else assignment.on_station_at is not None
+    by_slot = defaultdict(list)
+    placed = set()
+    for assignment in Assignment.objects.filter(shift=shift).select_related("user"):
+        by_slot[assignment.oppgave_slot_id].append(assignment)
+        placed.add(assignment.user_id)
+    expected = set(ShiftSignup.objects.filter(shift=shift).values_list("user_id", flat=True)) | placed
+
+    def label(user):
+        return _name(user) or (user.email if runs_the_door else "Uten navn")
+
+    stations = []
+    for slot in sorted(slots, key=lambda s: s.skill.name.lower()):
+        rows = by_slot.get(slot.pk, [])
+        station = {
+            "id": slot.pk,
+            "name": slot.skill.name,
+            "color": slot.skill.color,
+            "min": slot.min_count,
+            "max": slot.capacity,
+            "leaders": [_name(u) for u in slot.leaders.all() if _name(u)],
+            "mine": slot.pk in led,
+            "planned": len(rows),
+            "arrived": sum(1 for a in rows if a.user_id in arrived_ids),
+            "on_station": sum(1 for a in rows if at_station(a)),
+        }
+        if runs_the_door or slot.pk in led:
+            station["people"] = sorted(
+                (
+                    {
+                        "id": a.user_id,
+                        "name": label(a.user),
+                        "arrived": a.user_id in arrived_ids,
+                        "on_station": at_station(a),
+                    }
+                    for a in rows
+                ),
+                key=lambda p: (p["name"].lower(), p["id"]),
+            )
+        stations.append(station)
+
+    waiting = User.objects.filter(pk__in=arrived_ids - placed)
+    return {
+        "shift": {
+            "id": shift.pk,
+            "title": shift.title,
+            "date": shift.date,
+            "start_time": shift.start_time,
+            "end_time": shift.end_time,
+        },
+        "explicit": explicit,
+        "expected": len(expected | arrived_ids),
+        "arrived": len(arrived_ids),
+        "on_station": sum(s["on_station"] for s in stations),
+        "unplaced_arrived": sorted(({"id": u.pk, "name": label(u)} for u in waiting), key=lambda p: p["name"].lower()),
+        "stations": stations,
+    }

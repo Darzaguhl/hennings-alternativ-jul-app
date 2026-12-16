@@ -5,7 +5,7 @@ import CheckinSection from "../../../components/CheckinSection";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
 import { theme } from "../../../constants/theme";
 import { useEvent } from "../../../utils/EventContext";
-import { dayLabel, timeRange, todayIso } from "../../../utils/format";
+import { dayLabel, errorMessage, timeRange, todayIso } from "../../../utils/format";
 import type { Schedule, ScheduleEntry } from "../../../utils/types";
 import { useAuth } from "../../AuthContext";
 
@@ -24,6 +24,8 @@ export default function TodayScreen() {
   const router = useRouter();
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [stationBusy, setStationBusy] = useState(false);
+  const [stationError, setStationError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
   const load = useCallback(async () => {
@@ -45,6 +47,29 @@ export default function TodayScreen() {
     useCallback(() => {
       load();
     }, [load])
+  );
+
+  // The honor system: nobody checks. Saying so again takes it back.
+  const saySo = useCallback(
+    async (shift: number, on: boolean) => {
+      setStationBusy(true);
+      setStationError(null);
+      try {
+        const response = await apiFetch(`/api/shifts/${shift}/on-station/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ on }),
+        });
+        if (!response.ok) setStationError(errorMessage(await response.json().catch(() => null), "Det gikk ikke. Prøv igjen."));
+        await load();
+      } catch (err) {
+        console.error("Error saying på plass", err);
+        setStationError("Fikk ikke kontakt. Prøv igjen.");
+      } finally {
+        setStationBusy(false);
+      }
+    },
+    [apiFetch, load]
   );
 
   const refresh = useCallback(async () => {
@@ -83,6 +108,19 @@ export default function TodayScreen() {
               <Text style={text.muted}>
                 {a.shift_title} · {timeRange(a.start_time, a.end_time)}
               </Text>
+              {schedule.station_checkin && a.shift === schedule.current_shift?.id ? (
+                <View style={styles.badges}>
+                  {a.on_station ? (
+                    <>
+                      <Badge label="På plass" tone="success" />
+                      <Button label="Angre" variant="secondary" busy={stationBusy} onPress={() => saySo(a.shift, false)} />
+                    </>
+                  ) : (
+                    <Button label="Jeg er på plass" busy={stationBusy} onPress={() => saySo(a.shift, true)} />
+                  )}
+                </View>
+              ) : null}
+              {stationError ? <Text style={text.error}>{stationError}</Text> : null}
             </Card>
           ))}
           {schedule.checked_in_at && !assignedToday.some((a) => a.shift === schedule.current_shift?.id) && (

@@ -297,6 +297,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_closes_at",
             "signups_open",
             "checkin_mode",
+            "station_checkin",
             "rating_visibility",
             "max_oppgaver_per_vakt",
             "max_consecutive_shifts",
