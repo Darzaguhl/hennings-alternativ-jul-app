@@ -23,9 +23,9 @@ class NeedsTests(StaffingBase):
         self.standard(self.hosting, minimum=2, target=5)
         self.standard(self.kitchen, minimum=3, target=6)
         standards = table(self.event)
-        self.assertEqual(needs(self.hosting, standards), {"minimum": 2, "target": 5, "priority": "important"})
+        self.assertEqual(needs(self.hosting, standards), {"minimum": 2, "target": 5, "priority": "important", "rank": 100})
         # The kitchen slot has min_count=1 of its own, which wins; capacity 1 caps the target.
-        self.assertEqual(needs(self.kitchen, standards), {"minimum": 1, "target": 1, "priority": "important"})
+        self.assertEqual(needs(self.kitchen, standards), {"minimum": 1, "target": 1, "priority": "important", "rank": 100})
 
     def test_each_profile_has_its_own_numbers(self):
         self.standard(self.hosting, "high", minimum=8, target=12)
