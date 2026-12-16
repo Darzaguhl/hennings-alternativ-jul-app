@@ -29,7 +29,6 @@ from .models import (
     Membership,
     OppgaveSlot,
     PasswordSetupToken,
-    QRCode,
     Rating,
     Shift,
     ShiftConflict,
@@ -213,21 +212,25 @@ class AssignmentConstraintTests(TestCase):
         self.assertEqual(assignment.date, self.kitchen.date)
 
 
+def self_checkin(client, event, code=None):
+    """A volunteer scanning the code shown at the door (or whatever code is given)."""
+    from .checkin_code import current
+
+    return client.post(
+        f"/api/events/{event.id}/self-checkin/", {"code": current(event)["code"] if code is None else code}, format="json"
+    )
+
+
 class EventCheckinResolutionTests(TestCase):
-    """Personal-QR check-in (admin scans a volunteer's badge). Resolution
-    behavior: auto-assign only when there's exactly one non-critical
-    candidate for today; otherwise the person is checked in and parked in
-    the pool for an admin to resolve via /assign."""
+    """Check-in by the door staff. Resolution behavior: auto-assign only
+    when there's exactly one non-critical candidate for today; otherwise the
+    person is checked in and parked in the pool for an admin to resolve via
+    /assign."""
 
     def setUp(self):
         self.organizer = User.objects.create_user(username="organizer", password="pw")
         self.volunteer = User.objects.create_user(username="volunteer", password="pw")
-        self.qr = QRCode.objects.create(user=self.volunteer)
-        self.event = make_event(
-            title="Alternativ Jul",
-            created_by=self.organizer,
-            checkin_mode=Event.CHECKIN_MODE_PERSONAL_QR,
-        )
+        self.event = make_event(title="Alternativ Jul", created_by=self.organizer)
         self.today = datetime.date.today()
         self.kitchen = Shift.objects.create(
             event=self.event,
@@ -254,7 +257,7 @@ class EventCheckinResolutionTests(TestCase):
     def _checkin(self):
         return self.client.post(
             f"/api/events/{self.event.id}/checkin/",
-            {"user_code": self.qr.data},
+            {"user_id": self.volunteer.id},
             format="json",
         )
 
@@ -304,29 +307,13 @@ class EventCheckinResolutionTests(TestCase):
         self.assertEqual(response.data["status"], "already_assigned")
         self.assertEqual(Assignment.objects.filter(user=self.volunteer).count(), 1)
 
-    def test_wrong_checkin_mode_is_rejected(self):
-        self.event.checkin_mode = Event.CHECKIN_MODE_EVENT_QR
-        self.event.save()
-
-        response = self._checkin()
-
-        self.assertEqual(response.status_code, 400)
-
     def test_only_event_creator_can_checkin(self):
         self.client.force_authenticate(user=self.volunteer)
         response = self._checkin()
         self.assertEqual(response.status_code, 403)
 
-    def test_unknown_qr_code_returns_404(self):
-        response = self.client.post(
-            f"/api/events/{self.event.id}/checkin/",
-            {"user_code": "not-a-real-code"},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 404)
-
     def test_manual_checkin_by_user_id_works(self):
-        """Check-in staff picking someone from a list (no QR scan) --
+        """Check-in staff picking someone from a list --
         e.g. the admin dashboard's manual check-in flow."""
 
         ShiftSignup.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer)
@@ -339,20 +326,6 @@ class EventCheckinResolutionTests(TestCase):
         self.assertEqual(response.data["status"], "assigned")
         self.assertTrue(EventCheckIn.objects.filter(event=self.event, user=self.volunteer).exists())
 
-    def test_manual_checkin_by_user_id_ignores_checkin_mode(self):
-        """Unlike user_code (tied to personal_qr mode), an admin manually
-        checking someone in works regardless of the event's checkin_mode."""
-
-        self.event.checkin_mode = Event.CHECKIN_MODE_EVENT_QR
-        self.event.save()
-
-        response = self.client.post(
-            f"/api/events/{self.event.id}/checkin/",
-            {"user_id": self.volunteer.id},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 202)  # pending_pool, no candidates signed up
-
     def test_manual_checkin_requires_checkin_staff(self):
         self.client.force_authenticate(user=self.volunteer)
         response = self.client.post(
@@ -362,7 +335,7 @@ class EventCheckinResolutionTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_checkin_without_user_id_or_user_code_is_rejected(self):
+    def test_checkin_without_user_id_is_rejected(self):
         response = self.client.post(f"/api/events/{self.event.id}/checkin/", {}, format="json")
         self.assertEqual(response.status_code, 400)
 
@@ -459,17 +432,14 @@ class RemoveCheckinTests(TestCase):
 
 
 class SelfCheckinTests(TestCase):
-    """Event-QR self check-in: the volunteer scans one shared code, no
-    admin scanning involved. Same resolution logic as personal-QR."""
+    """The volunteer scans the code shown at the door, no staff involved. Same
+    resolution logic as when staff check someone in. The code itself is covered
+    in tests_checkin_code.py."""
 
     def setUp(self):
         self.organizer = User.objects.create_user(username="organizer", password="pw")
         self.volunteer = User.objects.create_user(username="volunteer", password="pw")
-        self.event = make_event(
-            title="Alternativ Jul",
-            created_by=self.organizer,
-            checkin_mode=Event.CHECKIN_MODE_EVENT_QR,
-        )
+        self.event = make_event(title="Alternativ Jul", created_by=self.organizer)
         self.today = datetime.date.today()
         self.hosting = Shift.objects.create(
             event=self.event,
@@ -486,19 +456,21 @@ class SelfCheckinTests(TestCase):
     def test_volunteer_can_self_checkin(self):
         ShiftSignup.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer)
 
-        response = self.client.post(f"/api/events/{self.event.id}/self-checkin/")
+        response = self_checkin(self.client, self.event)
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["status"], "assigned")
         self.assertTrue(EventCheckIn.objects.filter(event=self.event, user=self.volunteer).exists())
 
-    def test_wrong_checkin_mode_is_rejected(self):
-        self.event.checkin_mode = Event.CHECKIN_MODE_PERSONAL_QR
-        self.event.save()
+    def test_without_the_code_nobody_is_checked_in(self):
+        ShiftSignup.objects.create(oppgave_slot=self.hosting_slot, user=self.volunteer)
 
-        response = self.client.post(f"/api/events/{self.event.id}/self-checkin/")
-
-        self.assertEqual(response.status_code, 400)
+        for response in (
+            self.client.post(f"/api/events/{self.event.id}/self-checkin/"),
+            self_checkin(self.client, self.event, code="haj:1:wrong"),
+        ):
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(EventCheckIn.objects.exists())
 
 
 class PoolAndAssignTests(TestCase):
@@ -509,7 +481,6 @@ class PoolAndAssignTests(TestCase):
         self.event = make_event(
             title="Alternativ Jul",
             created_by=self.organizer,
-            checkin_mode=Event.CHECKIN_MODE_EVENT_QR,
         )
         self.today = datetime.date.today()
         self.kitchen = Shift.objects.create(
@@ -538,7 +509,7 @@ class PoolAndAssignTests(TestCase):
     def _self_checkin_as(self, user):
         client = APIClient()
         client.force_authenticate(user=user)
-        return client.post(f"/api/events/{self.event.id}/self-checkin/")
+        return self_checkin(client, self.event)
 
     def test_pool_lists_checked_in_unassigned_users_with_suggestion(self):
         ShiftSignup.objects.create(oppgave_slot=self.kitchen_slot, user=self.cook, has_relevant_experience=True)
@@ -2108,11 +2079,7 @@ class MembershipRolesTests(TestCase):
         self.staff = User.objects.create_user(username="staff", password="pw")
         self.leader = User.objects.create_user(username="leader", password="pw")
         self.volunteer = User.objects.create_user(username="volunteer", password="pw")
-        self.event = make_event(
-            title="Alternativ Jul",
-            created_by=self.admin,
-            checkin_mode=Event.CHECKIN_MODE_PERSONAL_QR,
-        )
+        self.event = make_event(title="Alternativ Jul", created_by=self.admin)
         Membership.objects.create(event=self.event, user=self.staff, role=Membership.ROLE_CHECKIN_STAFF)
         self.today = datetime.date.today()
         self.kitchen = Shift.objects.create(
@@ -2146,21 +2113,19 @@ class MembershipRolesTests(TestCase):
         self.assertTrue(self.kitchen.is_led_by(self.leader))
         self.assertFalse(self.hosting.is_led_by(self.leader))
 
-    def test_checkin_staff_can_use_personal_qr_checkin(self):
-        qr = QRCode.objects.create(user=self.volunteer)
+    def test_checkin_staff_can_check_someone_in(self):
         client = APIClient()
         client.force_authenticate(user=self.staff)
         response = client.post(
-            f"/api/events/{self.event.id}/checkin/", {"user_code": qr.data}, format="json"
+            f"/api/events/{self.event.id}/checkin/", {"user_id": self.volunteer.id}, format="json"
         )
         self.assertIn(response.status_code, (201, 202))
 
-    def test_plain_volunteer_cannot_use_personal_qr_checkin(self):
-        qr = QRCode.objects.create(user=self.volunteer)
+    def test_plain_volunteer_cannot_check_someone_in(self):
         client = APIClient()
         client.force_authenticate(user=self.volunteer)
         response = client.post(
-            f"/api/events/{self.event.id}/checkin/", {"user_code": qr.data}, format="json"
+            f"/api/events/{self.event.id}/checkin/", {"user_id": self.volunteer.id}, format="json"
         )
         self.assertEqual(response.status_code, 403)
 

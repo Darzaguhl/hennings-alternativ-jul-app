@@ -2,7 +2,7 @@ import datetime
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q, Sum
+from django.db.models import Count, F, Prefetch, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -17,6 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
+from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
 from .push import valid_token
@@ -43,7 +44,6 @@ from .models import (
     Membership,
     OppgaveSlot,
     PasswordSetupToken,
-    QRCode,
     Shift,
     ShiftConflict,
     ShiftSignup,
@@ -67,7 +67,6 @@ from .serializers import (
     OppgaveSlotSerializer,
     PasswordSetupPreviewSerializer,
     PublicEventSerializer,
-    QRCodeSerializer,
     RegisterSerializer,
     RequestPasswordSetupSerializer,
     SetPasswordSerializer,
@@ -704,32 +703,18 @@ class EventViewSet(viewsets.ModelViewSet):
         person has exactly one non-critical oppgave signed up for today,
         otherwise they're added to the pool for admin assignment.
 
-        Accepts either `user_code` (scan a personal QR badge -- only valid
-        when checkin_mode is personal_qr) or `user_id` (check-in staff pick
-        someone from a list manually, e.g. the admin dashboard's Innsjekk
-        page when there's no QR to scan -- available regardless of mode)."""
+        Check-in staff pick someone (`user_id`), e.g. from the dashboard's
+        Innsjekk list for someone without a phone. Volunteers check themselves
+        in with the code at the door: see self_checkin."""
 
         event = self.get_object()
         if not event.is_checkin_staff(request.user):
             return Response({"detail": "Only check-in staff can check in attendees."}, status=status.HTTP_403_FORBIDDEN)
 
         user_id = request.data.get("user_id")
-        user_code = request.data.get("user_code")
-
-        if user_id:
-            attendee = get_object_or_404(User, pk=user_id)
-        elif user_code:
-            if event.checkin_mode != Event.CHECKIN_MODE_PERSONAL_QR:
-                return Response(
-                    {"detail": "This event uses event-QR self check-in, not personal-QR admit."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            qr = QRCode.objects.filter(data=user_code).select_related("user").first()
-            if not qr:
-                return Response({"detail": "QR code not found"}, status=status.HTTP_404_NOT_FOUND)
-            attendee = qr.user
-        else:
-            return Response({"detail": "user_id or user_code is required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not user_id:
+            return Response({"detail": "user_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        attendee = get_object_or_404(User, pk=user_id)
 
         shift = None
         if request.data.get("shift_id"):
@@ -1074,20 +1059,36 @@ class EventViewSet(viewsets.ModelViewSet):
             )
         return Response({"excused": len(targets)})
 
+    @action(detail=True, methods=["get"], url_path="checkin-code")
+    def checkin_code(self, request, pk=None):
+        """The code to show on the screen at the door. Only the people running the door can
+        see it; it changes every half minute, so ask again before it runs out."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only check-in staff can see the code."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(current_code(event))
+
+    @action(detail=True, methods=["post"], url_path="checkin-code/refresh")
+    def refresh_checkin_code(self, request, pk=None):
+        """Make a new code now: every older one stops working at once. For a fixed code that was
+        photographed or has been up too long; a rotating code seldom needs it."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only check-in staff can make a new code."}, status=status.HTTP_403_FORBIDDEN)
+        Event.objects.filter(pk=event.pk).update(checkin_code_version=F("checkin_code_version") + 1)
+        event.refresh_from_db()
+        return Response(current_code(event))
+
     @action(detail=True, methods=["post"], url_path="self-checkin")
     def self_checkin(self, request, pk=None):
-        """Event-QR check-in: the volunteer scans one shared code themselves.
-
-        Used when Event.checkin_mode == CHECKIN_MODE_EVENT_QR. Any
-        authenticated user can call this for themselves — no admin
-        involvement needed to arrive. Resolution logic is identical to the
-        personal-QR flow.
-        """
+        """The volunteer scans the code shown at the door: POST {code}. The code changes every
+        half minute and is checked here (see checkin_code.py), so being logged in is not enough.
+        The vakt is chosen by the clock and the person's own signups."""
 
         event = self.get_object()
-        if event.checkin_mode != Event.CHECKIN_MODE_EVENT_QR:
+        if not is_valid_code(event, request.data.get("code")):
             return Response(
-                {"detail": "This event uses personal-QR check-in — ask an admin to scan your badge."},
+                {"detail": "Koden er ugyldig eller utløpt. Skann koden på skjermen ved inngangen på nytt."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         result = _resolve_checkin(event, request.user, performed_by=request.user)
@@ -2212,27 +2213,6 @@ def identify_inventory_photo(request):
 
     suggestion = identify_item(photo.read(), media_type=photo.content_type or "image/jpeg")
     return Response(suggestion)
-
-
-class QRCodeViewSet(viewsets.ModelViewSet):
-    serializer_class = QRCodeSerializer
-    permission_classes = [permissions.IsAuthenticated]
-    queryset = QRCode.objects.select_related("user").all()
-    http_method_names = ["get", "post"]
-
-    def get_queryset(self):
-        return QRCode.objects.select_related("user").filter(user=self.request.user)
-
-    def list(self, request, *args, **kwargs):
-        qr_code, _ = QRCode.objects.get_or_create(user=request.user)
-        serializer = self.get_serializer([qr_code], many=True)
-        return Response(serializer.data)
-
-    def create(self, request, *args, **kwargs):
-        qr_code, created = QRCode.objects.get_or_create(user=request.user)
-        serializer = self.get_serializer(qr_code)
-        status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
-        return Response(serializer.data, status=status_code)
 
 
 class SkillViewSet(viewsets.ModelViewSet):

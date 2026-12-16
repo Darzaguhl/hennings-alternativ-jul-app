@@ -62,15 +62,12 @@ export interface Schedule {
   station_checkin?: boolean;
 }
 
-export type CheckinMode = "personal_qr" | "event_qr";
 
 export interface AppEvent {
   id: number;
   title: string;
   description?: string;
   date?: string;
-  code?: string;
   is_active?: boolean;
-  checkin_mode?: CheckinMode;
   viewer_role?: string | null;
 }
