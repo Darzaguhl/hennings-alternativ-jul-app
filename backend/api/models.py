@@ -444,13 +444,17 @@ class Shift(models.Model):
     def is_critical(self) -> bool:
         return self.criticality == self.CRITICALITY_CRITICAL
 
+    # The counts below cost a database query each. List views annotate them in one go
+    # (n_signups, n_assignments), and these use that when it is there.
     @property
     def signup_count(self) -> int:
-        return self.signups.count()
+        n = getattr(self, "n_signups", None)
+        return self.signups.count() if n is None else n
 
     @property
     def assigned_count(self) -> int:
-        return self.assignments.count()
+        n = getattr(self, "n_assignments", None)
+        return self.assignments.count() if n is None else n
 
     @property
     def is_full(self) -> bool:
@@ -507,13 +511,16 @@ class OppgaveSlot(models.Model):
     def is_led_by(self, user) -> bool:
         return user.is_authenticated and self.leaders.filter(pk=user.pk).exists()
 
+    # As on Shift: a list view annotates n_signups and n_assignments instead of one query each.
     @property
     def signup_count(self) -> int:
-        return self.signups.count()
+        n = getattr(self, "n_signups", None)
+        return self.signups.count() if n is None else n
 
     @property
     def assigned_count(self) -> int:
-        return self.assignments.count()
+        n = getattr(self, "n_assignments", None)
+        return self.assignments.count() if n is None else n
 
     @property
     def is_full(self) -> bool:

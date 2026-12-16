@@ -2,7 +2,7 @@ import datetime
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Prefetch, Q, Sum
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -82,6 +82,14 @@ from .throttling import (
 from .vision import identify_item
 
 
+# How many have signed up and been placed, worked out in the same query as the vakt or
+# oppgave (see Shift.signup_count), so a list doesn't ask the database once per row.
+_COUNTS = {
+    "n_signups": Count("signups", distinct=True),
+    "n_assignments": Count("assignments", distinct=True),
+}
+
+
 @api_view(["GET"])
 @permission_classes([permissions.AllowAny])
 def public_event(request):
@@ -92,7 +100,12 @@ def public_event(request):
 
     event = (
         Event.objects.filter(is_active=True)
-        .prefetch_related("shifts", "shift_conflicts", "oppgave_slots", "oppgave_slots__skill")
+        .prefetch_related(
+            # The counts come with the rows, not one query for each vakt and oppgave.
+            Prefetch("shifts", queryset=Shift.objects.annotate(**_COUNTS)),
+            "shift_conflicts",
+            Prefetch("oppgave_slots", queryset=OppgaveSlot.objects.select_related("skill").annotate(**_COUNTS)),
+        )
         .first()
     )
     if not event:
@@ -1425,7 +1438,11 @@ def _oppgave_choice_refusal(user, slot):
 
 
 class ShiftViewSet(viewsets.ModelViewSet):
-    queryset = Shift.objects.select_related("event", "created_by").prefetch_related("participants", "oppgave_slots__leaders")
+    queryset = (
+        Shift.objects.select_related("event", "created_by")
+        .prefetch_related("participants", "oppgave_slots__leaders")
+        .annotate(**_COUNTS)
+    )
     serializer_class = ShiftSerializer
     permission_classes = [permissions.IsAuthenticated]
 
@@ -1665,7 +1682,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
     ShiftViewSet) since a volunteer expresses interest in a specific
     oppgave on a vakt, not just the vakt itself."""
 
-    queryset = OppgaveSlot.objects.select_related("event", "shift", "skill").prefetch_related("leaders")
+    queryset = OppgaveSlot.objects.select_related("event", "shift", "skill").prefetch_related("leaders").annotate(**_COUNTS)
     serializer_class = OppgaveSlotSerializer
     permission_classes = [permissions.IsAuthenticated]
 
