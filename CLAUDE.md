@@ -64,7 +64,8 @@ python3 manage.py migrate
 DJANGO_SECRET_KEY=dev python3 manage.py runserver 8000
 ```
 
-Run the test suite (196 tests, ~100s, all passing on a clean checkout):
+Run the test suite (over 600 tests, ~15 s, all passing on a clean checkout; a fast password
+hasher is used for tests only, see the end of `backend/settings.py`):
 
 ```bash
 DJANGO_SECRET_KEY=dev python3 manage.py test api --verbosity 2
