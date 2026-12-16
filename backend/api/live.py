@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
+from .inarow import around
 from .models import Assignment, EventCheckIn, ShiftSignup, User
 from .placement import _name
 
@@ -57,6 +58,7 @@ def live(shift, viewer, *, runs_the_door):
     def label(user):
         return _name(user) or (user.email if runs_the_door else "Uten navn")
 
+    strain = around(shift, list(placed))
     stations = []
     for slot in sorted(slots, key=lambda s: s.skill.name.lower()):
         rows = by_slot.get(slot.pk, [])
@@ -80,6 +82,7 @@ def live(shift, viewer, *, runs_the_door):
                         "name": label(a.user),
                         "arrived": a.user_id in arrived_ids,
                         "on_station": at_station(a),
+                        **strain[a.user_id],
                     }
                     for a in rows
                 ),
@@ -97,6 +100,7 @@ def live(shift, viewer, *, runs_the_door):
             "end_time": shift.end_time,
         },
         "explicit": explicit,
+        "max_in_a_row": shift.event.max_consecutive_shifts,
         "expected": len(expected | arrived_ids),
         "arrived": len(arrived_ids),
         "on_station": sum(s["on_station"] for s in stations),

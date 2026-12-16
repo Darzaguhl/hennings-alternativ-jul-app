@@ -8,6 +8,7 @@ from collections import Counter
 
 from django.db.models import Exists, OuterRef, Q
 
+from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
 
 
@@ -91,6 +92,9 @@ def board(shift, viewer, *, runs_the_door):
                 "last": last.get(user_id),
             }
         )
+    strain = around(shift, [p["id"] for p in visible])
+    for p in visible:
+        p.update(strain[p["id"]])
     visible.sort(key=lambda p: (p["name"].lower(), p["id"]))
 
     return {
@@ -115,6 +119,7 @@ def board(shift, viewer, *, runs_the_door):
             for s in sorted(specific, key=lambda s: s.skill.name.lower())
         ],
         "people": visible,
+        "max_in_a_row": shift.event.max_consecutive_shifts,
         "total": len(people),
         "unplaced": sum(1 for r in people.values() if r["slot"] is None),
         "can_place_anyone": runs_the_door,

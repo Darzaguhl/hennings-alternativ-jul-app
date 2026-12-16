@@ -3,7 +3,8 @@ import datetime
 from django.utils import timezone
 
 from .live import current_shift
-from .models import Assignment, EventCheckIn
+from .models import Assignment, EventCheckIn, ShiftSignup
+from .tests import make_slot
 from .tests_planning import PlanningBase
 
 
@@ -140,3 +141,10 @@ class LiveTests(PlanningBase):
         self.assertEqual((again["station_checkin"], again["assignments"][0]["on_station"]), (True, False))
         self.mark(self.kari)
         self.assertTrue(self.client.get(url).data["assignments"][0]["on_station"])
+
+    def test_the_live_page_says_who_is_on_a_long_stretch(self):
+        later = self.vakt("Etter", self.later + datetime.timedelta(days=1))
+        ShiftSignup.objects.create(oppgave_slot=make_slot(later, skill_name="Vertskap"), user=self.kari)
+        data = self.live(self.admin).data
+        kari = self.station(data, "Kjøkken")["people"][0]
+        self.assertEqual((data["live"]["max_in_a_row"], kari["in_a_row"], kari["clashes"]), (2, 2, []))
