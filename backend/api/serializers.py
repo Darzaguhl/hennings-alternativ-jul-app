@@ -33,7 +33,7 @@ User = get_user_model()
 class SkillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Skill
-        fields = ["id", "name", "is_flexible", "priority", "color"]
+        fields = ["id", "name", "is_flexible", "priority", "rank", "color"]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -451,7 +451,6 @@ class ShiftSerializer(serializers.ModelSerializer):
     assigned_count = serializers.IntegerField(read_only=True)
     is_full = serializers.BooleanField(read_only=True)
     is_critical = serializers.BooleanField(read_only=True)
-    is_understaffed = serializers.BooleanField(read_only=True)
     is_led_by_viewer = serializers.SerializerMethodField()
 
     class Meta:
@@ -464,12 +463,10 @@ class ShiftSerializer(serializers.ModelSerializer):
             "start_time",
             "end_time",
             "capacity",
-            "min_capacity",
             "criticality",
             "profile",
             "vakt_number",
             "is_critical",
-            "is_understaffed",
             "created_by",
             "is_led_by_viewer",
             "participants",

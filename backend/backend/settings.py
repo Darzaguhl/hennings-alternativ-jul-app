@@ -277,3 +277,8 @@ GOOGLE_OAUTH_EXTRA_CLIENT_IDS = [
 # Microsoft: one app registration (multi-tenant + personal accounts) with a
 # redirect URI per client (SPA for web/dashboard, mobile for the app).
 MICROSOFT_OAUTH_CLIENT_ID = os.environ.get("MICROSOFT_OAUTH_CLIENT_ID", "").strip()
+
+
+# Push notifications go out through Expo's push service, and only when this is on
+# (Render sets it); local runs and tests never send anything.
+PUSH_ENABLED = os.environ.get("PUSH_ENABLED", "") == "1"

@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from .staffing import standing_by_shift
 from .models import (
     AbsenceExcuse,
     Assignment,
@@ -2711,10 +2712,9 @@ class MetricsTests(TestCase):
             start_time=datetime.time(18, 0),
             end_time=datetime.time(22, 0),
             capacity=5,
-            min_capacity=2,
             created_by=self.organizer,
         )
-        self.kitchen_slot = make_slot(self.kitchen)
+        self.kitchen_slot = make_slot(self.kitchen, min_count=2)
         ShiftSignup.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer)
         EventCheckIn.objects.create(event=self.event, user=self.volunteer, date=self.today)
 
@@ -2731,7 +2731,8 @@ class MetricsTests(TestCase):
         self.assertEqual(shift_metric["title"], "Kjøkken")
         self.assertEqual(shift_metric["signup_count"], 1)
         self.assertEqual(shift_metric["assigned_count"], 0)
-        self.assertTrue(shift_metric["is_understaffed"])
+        # The oppgave needs two and nobody is placed: short, and the vakt's minimum is two.
+        self.assertEqual((shift_metric["minimum"], shift_metric["short"], shift_metric["level"]), (2, 2, "short"))
 
 
 class OppgaveHistoryTests(TestCase):
@@ -2835,7 +2836,7 @@ class OppgaveHistoryTests(TestCase):
 
 
 class ShiftCapacityTests(TestCase):
-    def test_is_understaffed_reflects_min_capacity(self):
+    def test_a_vakt_stands_against_the_minimum_of_its_oppgaver(self):
         organizer = User.objects.create_user(username="organizer", password="pw")
         event = make_event(title="Alternativ Jul", created_by=organizer)
         shift = Shift.objects.create(
@@ -2844,19 +2845,16 @@ class ShiftCapacityTests(TestCase):
             date=datetime.date.today(),
             start_time=datetime.time(18, 0),
             end_time=datetime.time(22, 0),
-            min_capacity=2,
             created_by=organizer,
         )
-        slot = make_slot(shift)
-        self.assertTrue(shift.is_understaffed)
+        slot = make_slot(shift, min_count=2)
+        self.assertEqual(standing_by_shift(event)[shift.pk]["level"], "short")
 
-        volunteer = User.objects.create_user(username="volunteer", password="pw")
-        Assignment.objects.create(oppgave_slot=slot, user=volunteer, confirmed_by=organizer)
-        another = User.objects.create_user(username="volunteer2", password="pw")
-        Assignment.objects.create(oppgave_slot=slot, user=another, confirmed_by=organizer)
+        for name in ("volunteer", "volunteer2"):
+            volunteer = User.objects.create_user(username=name, password="pw")
+            Assignment.objects.create(oppgave_slot=slot, user=volunteer, confirmed_by=organizer)
 
-        shift.refresh_from_db()
-        self.assertFalse(shift.is_understaffed)
+        self.assertEqual(standing_by_shift(event)[shift.pk], {"minimum": 2, "level": "ok", "short": 0, "short_critical": 0})
 
 
 class CancelAssignmentTests(TestCase):

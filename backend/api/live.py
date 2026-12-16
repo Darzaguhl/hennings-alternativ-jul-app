@@ -12,7 +12,8 @@ from collections import defaultdict
 from django.utils import timezone
 
 from .inarow import around
-from .models import Assignment, EventCheckIn, ShiftSignup, User
+from .help import suggestions
+from .models import Assignment, EventCheckIn, HelpRequest, ShiftSignup, User
 from .placement import _name
 from .staffing import needs, status, table
 
@@ -73,11 +74,13 @@ def live(shift, viewer, *, runs_the_door):
             "min": need["minimum"],
             "target": need["target"],
             "priority": need["priority"],
+            "rank": need["rank"],
             # How many it is short of its minimum, counting those who are there now.
             "short": 0 if need["minimum"] is None else max(need["minimum"] - on_station, 0),
             "max": slot.capacity,
             "leaders": [_name(u) for u in slot.leaders.all() if _name(u)],
             "mine": slot.pk in led,
+            "asking": False,
             "planned": len(rows),
             "arrived": sum(1 for a in rows if a.user_id in arrived_ids),
             "on_station": on_station,
@@ -99,6 +102,33 @@ def live(shift, viewer, *, runs_the_door):
         stations.append(station)
 
     waiting = User.objects.filter(pk__in=arrived_ids - placed)
+
+    # «Hent hjelp»: what the leaders have asked for, and who could be spared.
+    asks = []
+    by_id = {s["id"]: s for s in stations}
+    for ask in HelpRequest.objects.filter(shift=shift, closed_at__isnull=True).select_related("requested_by"):
+        station = by_id.get(ask.oppgave_slot_id)
+        if station is None:
+            continue
+        sent = ask.moves.count()
+        asks.append(
+            {
+                "id": ask.pk,
+                "station": ask.oppgave_slot_id,
+                "name": station["name"],
+                "color": station["color"],
+                "priority": station["priority"],
+                "needed": ask.needed,
+                "sent": sent,
+                "left": max(ask.needed - sent, 0),
+                "note": ask.note,
+                "by": _name(ask.requested_by) if ask.requested_by else "",
+                "created_at": ask.created_at,
+                "mine": station["mine"],
+                "suggestions": suggestions(ask, stations, len(arrived_ids - placed)),
+            }
+        )
+        station["asking"] = True
     return {
         "shift": {
             "id": shift.pk,
@@ -114,6 +144,9 @@ def live(shift, viewer, *, runs_the_door):
         "expected": len(expected | arrived_ids),
         "arrived": len(arrived_ids),
         "on_station": sum(s["on_station"] for s in stations),
+        "help": asks,
+        # Staff may send anyone who is there; a leader only their own people.
+        "staff": runs_the_door,
         "unplaced_arrived": sorted(({"id": u.pk, "name": label(u)} for u in waiting), key=lambda p: p["name"].lower()),
         "stations": stations,
     }

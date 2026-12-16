@@ -193,6 +193,14 @@ repo's tooling) — `ADMIN_DASHBOARD_URL` and `WEBSITE_URL` env vars on the
 backend are how it builds cross-repo links (invite emails, password-setup
 emails) for whichever environment it's running in.
 
+**Push notifications** go out through Expo's push service (`backend/api/push.py`)
+and only when the backend has `PUSH_ENABLED=1`; local runs and tests never send.
+The app (`utils/push.ts`, called from `app/AuthContext.tsx` after login) registers
+its Expo push token at `/api/push-token/`. Getting a token needs an Expo project
+id (`expo.extra.eas.projectId` in `app.json`, from `eas init`) and a real build
+with push credentials; without them the app simply doesn't register, and nothing
+else changes. Messages name the oppgave and vakt, never contact details.
+
 ## Workflow
 
 This repo uses **feature branches + PRs into `main`** (unlike the public

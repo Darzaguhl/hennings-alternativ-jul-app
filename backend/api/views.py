@@ -17,6 +17,9 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
+from .help import HelpError, send as send_help
+from .push import valid_token
+from .staffing import NO_NEEDS, standing_by_shift
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -31,7 +34,9 @@ from .models import (
     StandingOverride,
     Event,
     EventCheckIn,
+    HelpRequest,
     Invite,
+    PushDevice,
     InventoryCategory,
     InventoryItem,
     Membership,
@@ -112,6 +117,22 @@ def public_event(request):
     if not event:
         return Response({"detail": "No event configured yet."}, status=status.HTTP_404_NOT_FOUND)
     return Response(PublicEventSerializer(event, context={"request": request}).data)
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([permissions.IsAuthenticated])
+def push_token(request):
+    """The app tells us which phone to send this person's notifications to
+    (POST {token, platform}), and takes it back on logout (DELETE {token})."""
+    token = request.data.get("token")
+    if not valid_token(token):
+        return Response({"detail": "Ugyldig push-token."}, status=status.HTTP_400_BAD_REQUEST)
+    if request.method == "DELETE":
+        PushDevice.objects.filter(user=request.user, token=token).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    platform = str(request.data.get("platform") or "")[:20]
+    PushDevice.objects.update_or_create(token=token, defaults={"user": request.user, "platform": platform})
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["GET"])
@@ -777,6 +798,7 @@ class EventViewSet(viewsets.ModelViewSet):
             person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
             person[1].append(signup.oppgave_slot.skill.name)
 
+        minimums = standing_by_shift(event)
         vakter = []
         for shift in shifts:
             people = by_shift.get(shift.pk, {})
@@ -797,7 +819,7 @@ class EventViewSet(viewsets.ModelViewSet):
                     "title": shift.title,
                     "start_time": shift.start_time,
                     "end_time": shift.end_time,
-                    "min_capacity": shift.min_capacity,
+                    "minimum": minimums.get(shift.pk, NO_NEEDS)["minimum"],
                     "expected": len(people),
                     "arrived": len(people) - len(missing),
                     "missing": missing,
@@ -1060,6 +1082,70 @@ class EventViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
         return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user)))
 
+    @action(detail=True, methods=["post"], url_path="help")
+    def ask_for_help(self, request, pk=None):
+        """«Hent hjelp»: POST {slot, needed, note} says an oppgave needs more people
+        now. An oppgave leader may ask for their own oppgave, staff for any. One open
+        request per oppgave: asking again changes it."""
+        event = self.get_object()
+        slot = get_object_or_404(
+            OppgaveSlot.objects.select_related("skill", "shift"), pk=request.data.get("slot"), event=event
+        )
+        if slot.skill.is_flexible:
+            return Response({"detail": "Velg en bestemt oppgave."}, status=status.HTTP_400_BAD_REQUEST)
+        if not (event.is_checkin_staff(request.user) or slot.is_led_by(request.user)):
+            return Response({"detail": "Du kan bare hente hjelp til oppgaver du leder."}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            needed = int(request.data.get("needed"))
+        except (TypeError, ValueError):
+            needed = 0
+        if not 1 <= needed <= 50:
+            return Response({"detail": "Si hvor mange du trenger (1–50)."}, status=status.HTTP_400_BAD_REQUEST)
+        note = str(request.data.get("note") or "").strip()[:200]
+        with transaction.atomic():
+            ask = HelpRequest.objects.filter(oppgave_slot=slot, closed_at__isnull=True).first()
+            if ask is None:
+                ask = HelpRequest(event=event, shift=slot.shift, oppgave_slot=slot, requested_by=request.user)
+            else:
+                # Asking again counts what has already been sent.
+                needed += ask.moves.count()
+            ask.needed, ask.note = needed, note
+            ask.save()
+        return Response({"id": ask.pk}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path=r"help/(?P<request_id>[0-9]+)/send")
+    def send_help(self, request, pk=None, request_id=None):
+        """POST {user_id}: send that person to the oppgave that asked. An oppgave
+        leader sends their own people; staff send anyone who is there, including
+        those waiting with no oppgave."""
+        event = self.get_object()
+        ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
+        runs_the_door = event.is_checkin_staff(request.user)
+        if not (runs_the_door or ask.shift.is_led_by(request.user)):
+            return Response({"detail": "Only staff or an oppgave leader can answer."}, status=status.HTTP_403_FORBIDDEN)
+        user_id = request.data.get("user_id")
+        if not isinstance(user_id, int):
+            return Response({"detail": "user_id mangler."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            ask = send_help(ask, user_id, request.user, runs_the_door=runs_the_door)
+        except HelpError as err:
+            return Response({"detail": err.detail}, status=err.status)
+        return Response({"sent": ask.moves.count(), "open": ask.is_open})
+
+    @action(detail=True, methods=["post"], url_path=r"help/(?P<request_id>[0-9]+)/close")
+    def close_help(self, request, pk=None, request_id=None):
+        """Close a request: it's covered, or no longer needed. The oppgave's leader,
+        whoever asked, or staff."""
+        event = self.get_object()
+        ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
+        if not (event.is_checkin_staff(request.user) or ask.oppgave_slot.is_led_by(request.user)
+                or ask.requested_by_id == request.user.pk):
+            return Response({"detail": "Du kan ikke lukke denne."}, status=status.HTTP_403_FORBIDDEN)
+        if ask.closed_at is None:
+            ask.closed_at = timezone.now()
+            ask.save(update_fields=["closed_at"])
+        return Response({"open": False})
+
     @action(detail=True, methods=["get", "put"], url_path="staffing")
     def staffing(self, request, pk=None):
         """What each oppgave needs on a vakt of each profile (Lav, Middels, Høy):
@@ -1110,7 +1196,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "profiles": [{"key": key, "label": label} for key, label in Shift.PROFILE_CHOICES],
                 "priorities": [{"key": key, "label": label} for key, label in Skill.PRIORITY_CHOICES],
                 "skills": [
-                    {"id": sk.pk, "name": sk.name, "color": sk.color, "priority": sk.priority}
+                    {"id": sk.pk, "name": sk.name, "color": sk.color, "priority": sk.priority, "rank": sk.rank}
                     for sk in Skill.objects.filter(is_flexible=False)
                 ],
                 "standards": [
@@ -1409,17 +1495,19 @@ class EventViewSet(viewsets.ModelViewSet):
             or (not shift_id and user_id not in {u for u, _ in placed})
         )
 
+        standing = standing_by_shift(event)
         shift_metrics = [
             {
                 "id": shift.id,
                 "title": shift.title,
                 "criticality": shift.criticality,
+                "profile": shift.profile,
                 "capacity": shift.capacity,
-                "min_capacity": shift.min_capacity,
                 "signup_count": shift.signup_count,
                 "assigned_count": shift.assigned_count,
                 "is_full": shift.is_full,
-                "is_understaffed": shift.is_understaffed,
+                # The sum of the oppgaver's minimums, and how the vakt stands against them.
+                **standing.get(shift.id, NO_NEEDS),
             }
             for shift in Shift.objects.filter(event=event, date=target_date)
         ]

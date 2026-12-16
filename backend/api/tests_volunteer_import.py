@@ -41,7 +41,7 @@ class ImportSetup(TestCase):
         self.today = timezone.localdate()
         self.eight = self.event.shifts.create(
             title="Vakt 8", date=self.today, start_time=datetime.time(8), end_time=datetime.time(12),
-            vakt_number=8, min_capacity=5, created_by=self.admin,
+            vakt_number=8, created_by=self.admin,
         )
         self.prep = self.event.shifts.create(
             title="Vakt 1.F – Pepperkakeby og prepping", date=self.today, start_time=datetime.time(13), end_time=datetime.time(17),
@@ -153,7 +153,7 @@ class VolunteerImportTests(ImportSetup):
 class ArrivalsTests(ImportSetup):
     def setUp(self):
         super().setUp()
-        self.slot = make_slot(self.eight, skill_name="Oppvask")
+        self.slot = make_slot(self.eight, skill_name="Oppvask", min_count=5)
         self.other = User.objects.create_user(
             username="o", email="o@example.com", password="pw", first_name="Anne", last_name="Berg"
         )
@@ -164,7 +164,7 @@ class ArrivalsTests(ImportSetup):
     def test_shows_expected_arrived_and_missing_per_vakt(self):
         data = self.client.get(f"/api/events/{self.event.id}/arrivals/").data
         eight = data["vakter"][0]
-        self.assertEqual((eight["title"], eight["expected"], eight["arrived"], eight["min_capacity"]),
+        self.assertEqual((eight["title"], eight["expected"], eight["arrived"], eight["minimum"]),
                          ("Vakt 8", 2, 1, 5))
         self.assertEqual([(p["name"], p["oppgaver"]) for p in eight["missing"]], [("Anne Berg", ["Oppvask"])])
         self.assertEqual((data["vakter"][1]["title"], data["vakter"][1]["expected"]), ("Vakt 1.F – Pepperkakeby og prepping", 0))

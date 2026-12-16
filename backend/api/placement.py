@@ -10,7 +10,7 @@ from django.db.models import Exists, OuterRef, Q
 
 from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
-from .staffing import RANK, needs, status, table
+from .staffing import NO_NEEDS, RANK, needs, standing_by_shift, status, table
 
 
 def attended(assignments):
@@ -147,13 +147,7 @@ def overview(event):
     ):
         placed_people.setdefault(shift_id, set()).add(user_id)
         placed_on_slot[slot_id] = placed_on_slot.get(slot_id, 0) + 1
-    standards = table(event)
-    rows = {}
-    for slot in OppgaveSlot.objects.filter(event=event, skill__is_flexible=False).select_related("skill", "shift"):
-        need = needs(slot, standards)
-        rows.setdefault(slot.shift_id, []).append((need["minimum"], placed_on_slot.get(slot.pk, 0), need["priority"]))
-    standing = {shift_id: status(r) for shift_id, r in rows.items()}
-    ok = status([])
+    standing = standing_by_shift(event)
 
     return [
         {
@@ -161,9 +155,9 @@ def overview(event):
             "profile": shift.profile,
             "people": len(people.get(shift.pk, ())),
             "unplaced": len(people.get(shift.pk, set()) - placed_people.get(shift.pk, set())),
-            "short": standing.get(shift.pk, ok)["short"],
-            "short_critical": standing.get(shift.pk, ok)["short_critical"],
-            "level": standing.get(shift.pk, ok)["level"],
+            "short": standing.get(shift.pk, NO_NEEDS)["short"],
+            "short_critical": standing.get(shift.pk, NO_NEEDS)["short_critical"],
+            "level": standing.get(shift.pk, NO_NEEDS)["level"],
         }
         for shift in event.shifts.all()
     ]
@@ -265,7 +259,7 @@ def suggest(shift):
             wanted -= 1
 
     # Critical oppgaver first, and they may take people who didn't ask for them.
-    for slot in sorted(slots, key=lambda s: (RANK[slot_needs[s.pk]["priority"]], -need(s))):
+    for slot in sorted(slots, key=lambda s: (RANK[slot_needs[s.pk]["priority"]], slot_needs[s.pk]["rank"], -need(s))):
         fill(slot, anyone=slot_needs[slot.pk]["priority"] == "critical")
 
     def crowding(slot):
