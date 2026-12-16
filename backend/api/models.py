@@ -22,10 +22,21 @@ class Skill(models.Model):
         ("grå", "Grå"), ("svart", "Svart"),
     ]
     color = models.CharField(max_length=20, blank=True, choices=TAG_COLOURS, help_text="Name tag colour.")
-    fills_first = models.BooleanField(
-        default=False,
-        help_text="Planning fills this oppgave before the others, and may place people on it who didn't ask for it "
-        "(Helse, Sikkerhet and the kitchen).",
+    PRIORITY_CRITICAL = "critical"
+    PRIORITY_IMPORTANT = "important"
+    PRIORITY_REDUCIBLE = "reducible"
+    PRIORITY_CHOICES = (
+        (PRIORITY_CRITICAL, "Kritisk"),
+        (PRIORITY_IMPORTANT, "Viktig"),
+        (PRIORITY_REDUCIBLE, "Kan reduseres"),
+    )
+    priority = models.CharField(
+        max_length=10,
+        choices=PRIORITY_CHOICES,
+        default=PRIORITY_IMPORTANT,
+        help_text="How much the vakt depends on this oppgave. Critical ones (Helse, Sikkerhet, the kitchen) are filled "
+        "first, may take people who didn't ask for them, and are the last to give people away. A staffing profile "
+        "can set a different priority for a busier or quieter vakt.",
     )
     is_flexible = models.BooleanField(
         default=False,
@@ -415,6 +426,20 @@ class Shift(models.Model):
         choices=CRITICALITY_CHOICES,
         default=CRITICALITY_NORMAL,
     )
+    PROFILE_LOW = "low"
+    PROFILE_MEDIUM = "medium"
+    PROFILE_HIGH = "high"
+    PROFILE_CHOICES = (
+        (PROFILE_LOW, "Lav"),
+        (PROFILE_MEDIUM, "Middels"),
+        (PROFILE_HIGH, "Høy"),
+    )
+    profile = models.CharField(
+        max_length=10,
+        choices=PROFILE_CHOICES,
+        default=PROFILE_MEDIUM,
+        help_text="How busy the vakt is. Sets the minimum and the wanted number per oppgave (see StaffingStandard).",
+    )
     vakt_number = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -530,6 +555,32 @@ class OppgaveSlot(models.Model):
         # check in EventViewSet.assign is what actually stops over-placing
         # people once assignment happens.
         return self.capacity is not None and self.signup_count >= self.capacity
+
+
+class StaffingStandard(models.Model):
+    """What an oppgave needs on a vakt of a given profile (Lav, Middels, Høy):
+    the minimum it can still function on, and the number wanted. Per event, and
+    only a starting point -- an OppgaveSlot's own min_count wins over the
+    minimum here. A blank priority means the oppgave's own."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="staffing_standards")
+    profile = models.CharField(max_length=10, choices=Shift.PROFILE_CHOICES)
+    skill = models.ForeignKey(Skill, on_delete=models.CASCADE, related_name="staffing_standards")
+    minimum = models.PositiveIntegerField(default=0, help_text="The fewest people the oppgave can function on.")
+    target = models.PositiveIntegerField(default=0, help_text="The number wanted.")
+    priority = models.CharField(
+        max_length=10,
+        choices=Skill.PRIORITY_CHOICES,
+        null=True,
+        blank=True,
+        help_text="Overrides the oppgave's own priority on vakter with this profile. Blank = the oppgave's own.",
+    )
+
+    class Meta:
+        unique_together = ("event", "profile", "skill")
+
+    def __str__(self) -> str:
+        return f"{self.skill} · {self.profile} · {self.minimum}/{self.target}"
 
 
 class ShiftSignup(models.Model):

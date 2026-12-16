@@ -172,7 +172,7 @@ class OverviewTests(PlanningBase):
         return next(r for r in self.overview(self.admin).data if r["shift"] == self.shift.id)
 
     def test_counts_fall_as_people_are_placed(self):
-        self.assertEqual(self.row(), {"shift": self.shift.id, "people": 2, "unplaced": 2, "short": 1})
+        self.assertEqual(self.row(), {"shift": self.shift.id, "profile": "medium", "people": 2, "unplaced": 2, "short": 1, "short_critical": 0, "level": "short"})
         self.place(self.admin, [self.ola], self.hosting)
         self.assertEqual((self.row()["unplaced"], self.row()["short"]), (1, 1))
         self.place(self.admin, [self.kari], self.kitchen)
@@ -212,9 +212,9 @@ class SuggestTests(PlanningBase):
         self.assertEqual((data["left"], data["short"]), ([], []))
         self.assertEqual(Assignment.objects.count(), 0)
 
-    def test_fills_first_oppgaver_take_people_who_did_not_ask(self):
+    def test_critical_oppgaver_take_people_who_did_not_ask(self):
         security = make_slot(self.shift, skill_name="Sikkerhet", min_count=1)
-        security.skill.fills_first = True
+        security.skill.priority = "critical"
         security.skill.save()
         data = self.suggestion().data
         # Nobody asked for security. Someone is placed there anyway, and it is
@@ -223,9 +223,9 @@ class SuggestTests(PlanningBase):
         self.assertEqual(by_why["Sikkerhet"], "ikke ønsket")
         self.assertEqual(data["short"], [])
 
-    def test_an_oppgave_that_fills_first_prefers_those_who_do_not_mind(self):
+    def test_a_critical_oppgave_prefers_those_who_do_not_mind(self):
         security = make_slot(self.shift, skill_name="Sikkerhet", min_count=1)
-        security.skill.fills_first = True
+        security.skill.priority = "critical"
         security.skill.save()
         anyone = self.person("anyone")
         self.flexible(anyone)
