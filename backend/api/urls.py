@@ -13,7 +13,7 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, push_token, request_password_setup, set_password)
+                    public_skills, push_token, door_screen_code, request_password_setup, set_password)
 
 router = routers.DefaultRouter()
 router.register(r'users', UserViewSet)
@@ -46,6 +46,9 @@ urlpatterns = [
 
     # The app registers a phone for push notifications.
     path('push-token/', push_token, name='push-token'),
+
+    # A screen at the entrance shows the check-in code, authorised by its own secret link.
+    path('door-screen/', door_screen_code, name='door-screen'),
 
     # Public: admin/staff invite accept flow
     path('invites/accept/', accept_invite, name='accept-invite'),

@@ -77,6 +77,7 @@ REST_FRAMEWORK = {
         "password_setup_request": "5/hour",
         "password_setup_confirm": "20/hour",
         "inventory_identify": "30/hour",
+        "door_screen": "600/hour",
     },
 }
 

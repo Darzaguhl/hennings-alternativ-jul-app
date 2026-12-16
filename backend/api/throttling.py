@@ -39,3 +39,10 @@ class InventoryIdentifyRateThrottle(UserRateThrottle):
     the same venue wifi shouldn't share one limit."""
 
     scope = "inventory_identify"
+
+
+class DoorScreenRateThrottle(AnonRateThrottle):
+    """The screens at the entrance poll for the next code every half minute. Per IP, and several
+    tablets can share one venue address, so this only stops scripted noise."""
+
+    scope = "door_screen"

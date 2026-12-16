@@ -7,7 +7,7 @@ from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, permissions, status, viewsets
-from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
+from rest_framework.decorators import action, api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -17,6 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
+from . import door_screen
 from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
@@ -34,6 +35,7 @@ from .models import (
     Commendation,
     Rating,
     StandingOverride,
+    DoorScreen,
     Event,
     EventCheckIn,
     HelpRequest,
@@ -79,6 +81,7 @@ from .serializers import (
     X1SignupSerializer,
 )
 from .throttling import (
+    DoorScreenRateThrottle,
     InventoryIdentifyRateThrottle,
     LoginRateThrottle,
     PasswordSetupConfirmRateThrottle,
@@ -117,6 +120,30 @@ def public_event(request):
     if not event:
         return Response({"detail": "No event configured yet."}, status=status.HTTP_404_NOT_FOUND)
     return Response(PublicEventSerializer(event, context={"request": request}).data)
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([DoorScreenRateThrottle])
+def door_screen_code(request):
+    """What a screen at the entrance shows. Authorised by its own secret link, sent as
+    `Authorization: DoorScreen <token>`, and nothing else: it is not a login."""
+    scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
+    screen = door_screen.lookup(raw.strip()) if scheme == "DoorScreen" else None
+    if screen is None:
+        return Response(
+            {"detail": "Skjermen er koblet fra eller utløpt. Be en ansvarlig om en ny lenke.", "code": "screen_inactive"},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+    now = timezone.now()
+    if screen.last_seen_at is None or now - screen.last_seen_at > datetime.timedelta(seconds=60):
+        DoorScreen.objects.filter(pk=screen.pk).update(last_seen_at=now)
+    reply = Response(
+        {"event": {"title": screen.event.title}, "screen_expires_at": screen.expires_at, **current_code(screen.event)}
+    )
+    reply["Cache-Control"] = "no-store"
+    return reply
 
 
 @api_view(["POST", "DELETE"])
@@ -1078,6 +1105,53 @@ class EventViewSet(viewsets.ModelViewSet):
         Event.objects.filter(pk=event.pk).update(checkin_code_version=F("checkin_code_version") + 1)
         event.refresh_from_db()
         return Response(current_code(event))
+
+    @action(detail=True, methods=["get", "post"], url_path="door-screens")
+    def door_screens(self, request, pk=None):
+        """The screens at the entrance. GET lists the ones that are on; POST {label, hours} links a
+        new one and returns its secret token once (it is not kept). See api/door_screen.py."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only check-in staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
+        if request.method == "POST":
+            try:
+                hours = int(request.data.get("hours", door_screen.DEFAULT_HOURS))
+            except (TypeError, ValueError):
+                hours = 0
+            if not 1 <= hours <= door_screen.MAX_HOURS:
+                return Response(
+                    {"detail": f"Velg mellom 1 og {door_screen.MAX_HOURS} timer."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            if door_screen.active(event).count() >= door_screen.MAX_ACTIVE:
+                return Response(
+                    {"detail": "Det er mange skjermer koblet til. Koble fra noen først."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            screen, raw = door_screen.create(event, request.user, label=str(request.data.get("label") or ""), hours=hours)
+            return Response(
+                {"id": screen.pk, "label": screen.label, "token": raw, "expires_at": screen.expires_at},
+                status=status.HTTP_201_CREATED,
+            )
+        return Response(
+            [
+                {
+                    "id": s.pk, "label": s.label, "created_at": s.created_at,
+                    "expires_at": s.expires_at, "last_seen_at": s.last_seen_at,
+                }
+                for s in door_screen.active(event)
+            ]
+        )
+
+    @action(detail=True, methods=["delete"], url_path=r"door-screens/(?P<screen_id>[0-9]+)")
+    def disconnect_door_screen(self, request, pk=None, screen_id=None):
+        """Cut a screen off: its link stops working at once."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only check-in staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
+        screen = get_object_or_404(DoorScreen, pk=screen_id, event=event)
+        if screen.revoked_at is None:
+            screen.revoked_at = timezone.now()
+            screen.save(update_fields=["revoked_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], url_path="self-checkin")
     def self_checkin(self, request, pk=None):
