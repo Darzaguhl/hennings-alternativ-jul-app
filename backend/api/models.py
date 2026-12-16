@@ -149,6 +149,12 @@ class Event(models.Model):
         choices=CHECKIN_MODE_CHOICES,
         default=CHECKIN_MODE_EVENT_QR,
     )
+    station_checkin = models.BooleanField(
+        default=False,
+        help_text="Off: someone who has checked in at the door and been placed counts as at their station. "
+        "On: they must check in at the station too («på plass»), on the honor system: they say so themselves, "
+        "and a leader can mark them.",
+    )
     rating_visibility = models.CharField(
         max_length=10,
         choices=RATING_VISIBILITY_CHOICES,
@@ -723,6 +729,9 @@ class Assignment(models.Model):
         related_name="assignments_confirmed",
     )
     confirmed_at = models.DateTimeField(auto_now_add=True)
+    on_station_at = models.DateTimeField(
+        null=True, blank=True, help_text="When they, or a leader, said they were at their station. Only used when the event asks for it."
+    )
 
     class Meta:
         unique_together = ("user", "shift")

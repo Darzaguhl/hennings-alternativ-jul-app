@@ -15,6 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .checkin import choose_vakt, running_or_today
+from .live import current_shift, live
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -789,6 +790,32 @@ class EventViewSet(viewsets.ModelViewSet):
             )
         return Response({"date": date.isoformat(), "vakter": vakter})
 
+    @action(detail=True, methods=["get"], url_path="live")
+    def live(self, request, pk=None):
+        """The vakt running now, or the one named by ?shift=, as stations. Staff
+        see every vakt; an oppgave leader only the vakter where they lead something."""
+        event = self.get_object()
+        runs_the_door = event.is_checkin_staff(request.user)
+        shifts = list(event.shifts.all())
+        if not runs_the_door:
+            shifts = [s for s in shifts if s.is_led_by(request.user)]
+            if not shifts:
+                return Response({"detail": "Only staff or an oppgave leader can see this."}, status=403)
+        shifts.sort(key=lambda s: (s.date, s.start_time))
+        asked = request.query_params.get("shift")
+        if asked:
+            shift = next((s for s in shifts if str(s.pk) == asked), None)
+            if shift is None:
+                return Response({"detail": "Fant ikke vakten."}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            shift = current_shift(shifts)
+        return Response(
+            {
+                "shifts": [{"id": s.pk, "title": s.title, "date": s.date} for s in shifts],
+                "live": live(shift, request.user, runs_the_door=runs_the_door) if shift else None,
+            }
+        )
+
     @action(detail=True, methods=["get"], url_path="my-schedule")
     def my_schedule(self, request, pk=None):
         """The viewer's own day and signups: whether they've checked in today,
@@ -837,7 +864,13 @@ class EventViewSet(viewsets.ModelViewSet):
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
                 "signups": [entry(s) for s in mine(ShiftSignup)],
-                "assignments": [entry(a) for a in mine(Assignment) if a.shift_id in arrived_on],
+                "assignments": [
+                    # Checked in is the same as at the station, unless the event asks for more.
+                    {**entry(a), "on_station": a.on_station_at is not None or not event.station_checkin}
+                    for a in mine(Assignment)
+                    if a.shift_id in arrived_on
+                ],
+                "station_checkin": event.station_checkin,
             }
         )
 
@@ -1430,6 +1463,48 @@ class ShiftViewSet(viewsets.ModelViewSet):
         known |= set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
         arrivals = EventCheckIn.objects.filter(Q(shift=shift) | Q(shift=None, event=shift.event, date=shift.date))
         return known | set(arrivals.values_list("user_id", flat=True))
+
+    @action(detail=True, methods=["post"], url_path="on-station")
+    def on_station(self, request, pk=None):
+        """POST {on: bool, user_ids?: [...]}: say who is at their station («på plass»).
+
+        Only when the event asks for a check-in at the station; otherwise
+        arriving at the door is enough and there is nothing to say. Without
+        user_ids it is you, on the honor system, once you have checked in and
+        been placed. With user_ids, staff may mark anyone and an oppgave leader
+        the people at their own oppgaver."""
+        shift = self.get_object()
+        event = shift.event
+        if not event.station_checkin:
+            return Response(
+                {"detail": "Innsjekk på stasjonen er ikke slått på."}, status=status.HTTP_403_FORBIDDEN
+            )
+        on = request.data.get("on", True)
+        if not isinstance(on, bool):
+            return Response({"detail": "on må være true eller false."}, status=status.HTTP_400_BAD_REQUEST)
+        mark = timezone.now() if on else None
+
+        user_ids = request.data.get("user_ids")
+        if user_ids is None:
+            if not EventCheckIn.objects.filter(shift=shift, user=request.user).exists():
+                return Response({"detail": "Sjekk inn først."}, status=status.HTTP_400_BAD_REQUEST)
+            rows = Assignment.objects.filter(shift=shift, user=request.user)
+            if not rows.exists():
+                return Response({"detail": "Du er ikke plassert på en oppgave ennå."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"updated": rows.update(on_station_at=mark)})
+
+        if not isinstance(user_ids, list) or not user_ids or not all(isinstance(i, int) for i in user_ids):
+            return Response({"detail": "user_ids må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
+        rows = Assignment.objects.filter(shift=shift, user_id__in=user_ids)
+        if not event.is_checkin_staff(request.user):
+            if not shift.is_led_by(request.user):
+                return Response({"detail": "Bare staff eller en oppgaveleder kan merke andre."}, status=403)
+            rows = rows.filter(oppgave_slot__leaders=request.user)
+        if rows.count() != len(set(user_ids)):
+            return Response(
+                {"detail": "Noen er ikke plassert, eller på en oppgave du ikke leder."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return Response({"updated": rows.update(on_station_at=mark)})
 
     @action(detail=True, methods=["get"], url_path="suggest")
     def suggest(self, request, pk=None):
