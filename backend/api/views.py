@@ -42,6 +42,7 @@ from .models import (
     ShiftConflict,
     ShiftSignup,
     Skill,
+    StaffingStandard,
     X1Signup,
 )
 from .serializers import (
@@ -1058,6 +1059,73 @@ class EventViewSet(viewsets.ModelViewSet):
         if not _can_view_pool(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
         return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user)))
+
+    @action(detail=True, methods=["get", "put"], url_path="staffing")
+    def staffing(self, request, pk=None):
+        """What each oppgave needs on a vakt of each profile (Lav, Middels, Høy):
+        minimum, wanted number and priority. Staff and oppgave leaders may read
+        it; changing it is an admin job.
+
+        PUT {standards: [{profile, skill, minimum, target, priority}]} saves the
+        rows listed (a blank priority means the oppgave's own); the rest stay."""
+        event = self.get_object()
+        if request.method == "PUT":
+            if not event.is_admin(request.user):
+                return Response({"detail": "Only an admin can change this."}, status=status.HTTP_403_FORBIDDEN)
+            rows = request.data.get("standards")
+            if not isinstance(rows, list):
+                return Response({"detail": "standards må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
+            profiles = {key for key, _ in Shift.PROFILE_CHOICES}
+            priorities = {key for key, _ in Skill.PRIORITY_CHOICES}
+            skills = set(Skill.objects.values_list("pk", flat=True))
+            clean = []
+            for row in rows:
+                try:
+                    profile, skill = row["profile"], int(row["skill"])
+                    minimum, target = int(row["minimum"]), int(row["target"])
+                    priority = row.get("priority") or None
+                except (KeyError, TypeError, ValueError):
+                    return Response({"detail": "Ugyldig rad."}, status=status.HTTP_400_BAD_REQUEST)
+                if profile not in profiles or skill not in skills or (priority and priority not in priorities):
+                    return Response({"detail": "Ugyldig profil, oppgave eller prioritet."}, status=status.HTTP_400_BAD_REQUEST)
+                if minimum < 0 or target < 0:
+                    return Response({"detail": "Tallene kan ikke være negative."}, status=status.HTTP_400_BAD_REQUEST)
+                if target < minimum:
+                    return Response(
+                        {"detail": "Målet kan ikke være lavere enn minimum."}, status=status.HTTP_400_BAD_REQUEST
+                    )
+                clean.append((profile, skill, minimum, target, priority))
+            with transaction.atomic():
+                for profile, skill, minimum, target, priority in clean:
+                    StaffingStandard.objects.update_or_create(
+                        event=event,
+                        profile=profile,
+                        skill_id=skill,
+                        defaults={"minimum": minimum, "target": target, "priority": priority},
+                    )
+        elif not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(
+            {
+                "profiles": [{"key": key, "label": label} for key, label in Shift.PROFILE_CHOICES],
+                "priorities": [{"key": key, "label": label} for key, label in Skill.PRIORITY_CHOICES],
+                "skills": [
+                    {"id": sk.pk, "name": sk.name, "color": sk.color, "priority": sk.priority}
+                    for sk in Skill.objects.filter(is_flexible=False)
+                ],
+                "standards": [
+                    {
+                        "profile": row.profile,
+                        "skill": row.skill_id,
+                        "minimum": row.minimum,
+                        "target": row.target,
+                        "priority": row.priority,
+                    }
+                    for row in StaffingStandard.objects.filter(event=event)
+                ],
+                "can_edit": event.is_admin(request.user),
+            }
+        )
 
     @action(detail=True, methods=["get"], url_path="pool")
     def pool(self, request, pk=None):

@@ -14,6 +14,7 @@ from django.utils import timezone
 from .inarow import around
 from .models import Assignment, EventCheckIn, ShiftSignup, User
 from .placement import _name
+from .staffing import needs, status, table
 
 
 def window(shift):
@@ -59,20 +60,27 @@ def live(shift, viewer, *, runs_the_door):
         return _name(user) or (user.email if runs_the_door else "Uten navn")
 
     strain = around(shift, list(placed))
+    standards = table(shift.event)
     stations = []
     for slot in sorted(slots, key=lambda s: s.skill.name.lower()):
         rows = by_slot.get(slot.pk, [])
+        need = needs(slot, standards, shift)
+        on_station = sum(1 for a in rows if at_station(a))
         station = {
             "id": slot.pk,
             "name": slot.skill.name,
             "color": slot.skill.color,
-            "min": slot.min_count,
+            "min": need["minimum"],
+            "target": need["target"],
+            "priority": need["priority"],
+            # How many it is short of its minimum, counting those who are there now.
+            "short": 0 if need["minimum"] is None else max(need["minimum"] - on_station, 0),
             "max": slot.capacity,
             "leaders": [_name(u) for u in slot.leaders.all() if _name(u)],
             "mine": slot.pk in led,
             "planned": len(rows),
             "arrived": sum(1 for a in rows if a.user_id in arrived_ids),
-            "on_station": sum(1 for a in rows if at_station(a)),
+            "on_station": on_station,
         }
         if runs_the_door or slot.pk in led:
             station["people"] = sorted(
@@ -98,7 +106,9 @@ def live(shift, viewer, *, runs_the_door):
             "date": shift.date,
             "start_time": shift.start_time,
             "end_time": shift.end_time,
+            "profile": shift.profile,
         },
+        "standing": status((s["min"], s["on_station"], s["priority"]) for s in stations),
         "explicit": explicit,
         "max_in_a_row": shift.event.max_consecutive_shifts,
         "expected": len(expected | arrived_ids),

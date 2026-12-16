@@ -25,6 +25,7 @@ from .models import (
 )
 from .placement import attended
 from .privacy import can_see, sees_everyone
+from .staffing import table
 
 User = get_user_model()
 
@@ -32,7 +33,7 @@ User = get_user_model()
 class SkillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Skill
-        fields = ["id", "name", "is_flexible", "fills_first", "color"]
+        fields = ["id", "name", "is_flexible", "priority", "color"]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -465,6 +466,7 @@ class ShiftSerializer(serializers.ModelSerializer):
             "capacity",
             "min_capacity",
             "criticality",
+            "profile",
             "vakt_number",
             "is_critical",
             "is_understaffed",
@@ -578,6 +580,8 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
         required=False,
     )
     is_led_by_viewer = serializers.SerializerMethodField()
+    profile_minimum = serializers.SerializerMethodField()
+    profile_target = serializers.SerializerMethodField()
 
     class Meta:
         model = OppgaveSlot
@@ -591,6 +595,8 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
             "is_flexible",
             "capacity",
             "min_count",
+            "profile_minimum",
+            "profile_target",
             "signup_count",
             "assigned_count",
             "is_full",
@@ -599,6 +605,21 @@ class OppgaveSlotSerializer(serializers.ModelSerializer):
             "is_led_by_viewer",
         ]
         read_only_fields = ["event"]
+
+    def _profile_needs(self, obj):
+        # What the vakt's profile asks of this oppgave, ignoring the slot's own min_count.
+        # The table is read once per event, not once per slot.
+        cache = self.context.setdefault("_standards", {})
+        if obj.event_id not in cache:
+            cache[obj.event_id] = table(obj.event)
+        row = cache[obj.event_id].get((obj.shift.profile, obj.skill_id))
+        return row.minimum if row else None, row.target if row else None
+
+    def get_profile_minimum(self, obj):
+        return self._profile_needs(obj)[0]
+
+    def get_profile_target(self, obj):
+        return self._profile_needs(obj)[1]
 
     def get_is_led_by_viewer(self, obj):
         request = self.context.get("request")

@@ -8,6 +8,7 @@ warning (Event.warn_consecutive_shifts). Names only, no contact details.
 
 from .inarow import _short, runs
 from .models import OppgaveSlot, Shift
+from .staffing import needs, table
 
 
 def _name(user):
@@ -22,6 +23,8 @@ def leader_grid(event, viewer, *, can_edit):
         .select_related("skill")
         .prefetch_related("leaders")
     )
+
+    standards = table(event)
 
     # Where each leader leads: user -> shift -> oppgave names.
     leads = {}
@@ -64,7 +67,7 @@ def leader_grid(event, viewer, *, can_edit):
                 {
                     "slot": slot.pk,
                     "shift": shift.pk,
-                    "min": slot.min_count,
+                    "min": needs(slot, standards, shift)["minimum"],
                     "max": slot.capacity,
                     "leaders": [
                         {"id": u.pk, "name": _name(u), "run": summary[u.pk]["run_of"][shift.pk]}

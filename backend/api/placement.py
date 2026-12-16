@@ -10,6 +10,7 @@ from django.db.models import Exists, OuterRef, Q
 
 from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
+from .staffing import RANK, needs, status, table
 
 
 def attended(assignments):
@@ -61,6 +62,7 @@ def board(shift, viewer, *, runs_the_door):
         row["experience_notes"] = signup.experience_notes or row["experience_notes"]
     for checkin in EventCheckIn.objects.filter(shift=shift).select_related("user"):
         person(checkin.user)["checked_in"] = True
+    standards = table(shift.event)
     placed = {s.pk: 0 for s in specific}
     for assignment in Assignment.objects.filter(shift=shift).select_related("user"):
         person(assignment.user)["slot"] = assignment.oppgave_slot_id
@@ -97,6 +99,7 @@ def board(shift, viewer, *, runs_the_door):
         p.update(strain[p["id"]])
     visible.sort(key=lambda p: (p["name"].lower(), p["id"]))
 
+    slot_needs = {s.pk: needs(s, standards, shift) for s in specific}
     return {
         "shift": {
             "id": shift.pk,
@@ -104,13 +107,19 @@ def board(shift, viewer, *, runs_the_door):
             "date": shift.date,
             "start_time": shift.start_time,
             "end_time": shift.end_time,
+            "profile": shift.profile,
         },
+        "standing": status((slot_needs[s.pk]["minimum"], placed.get(s.pk, 0), slot_needs[s.pk]["priority"]) for s in specific),
         "slots": [
             {
                 "id": s.pk,
                 "name": s.skill.name,
                 "color": s.skill.color,
-                "min": s.min_count,
+                "min": slot_needs[s.pk]["minimum"],
+                # What was set on this vakt by hand (it wins over the profile's minimum).
+                "min_own": s.min_count,
+                "target": slot_needs[s.pk]["target"],
+                "priority": slot_needs[s.pk]["priority"],
                 "max": s.capacity,
                 "placed": placed.get(s.pk, 0),
                 "leaders": [_name(u) for u in s.leaders.all() if _name(u)],
@@ -138,20 +147,25 @@ def overview(event):
     ):
         placed_people.setdefault(shift_id, set()).add(user_id)
         placed_on_slot[slot_id] = placed_on_slot.get(slot_id, 0) + 1
-    short = {}
-    for shift_id, slot_id, needed in OppgaveSlot.objects.filter(event=event, min_count__isnull=False).values_list(
-        "shift_id", "pk", "min_count"
-    ):
-        short[shift_id] = short.get(shift_id, 0) + max(needed - placed_on_slot.get(slot_id, 0), 0)
+    standards = table(event)
+    rows = {}
+    for slot in OppgaveSlot.objects.filter(event=event, skill__is_flexible=False).select_related("skill", "shift"):
+        need = needs(slot, standards)
+        rows.setdefault(slot.shift_id, []).append((need["minimum"], placed_on_slot.get(slot.pk, 0), need["priority"]))
+    standing = {shift_id: status(r) for shift_id, r in rows.items()}
+    ok = status([])
 
     return [
         {
-            "shift": shift_id,
-            "people": len(people.get(shift_id, ())),
-            "unplaced": len(people.get(shift_id, set()) - placed_people.get(shift_id, set())),
-            "short": short.get(shift_id, 0),
+            "shift": shift.pk,
+            "profile": shift.profile,
+            "people": len(people.get(shift.pk, ())),
+            "unplaced": len(people.get(shift.pk, set()) - placed_people.get(shift.pk, set())),
+            "short": standing.get(shift.pk, ok)["short"],
+            "short_critical": standing.get(shift.pk, ok)["short_critical"],
+            "level": standing.get(shift.pk, ok)["level"],
         }
-        for shift_id in event.shifts.values_list("pk", flat=True)
+        for shift in event.shifts.all()
     ]
 
 
@@ -174,6 +188,8 @@ def suggest(shift):
     counts for more within each of those."""
 
     slots = [s for s in shift.oppgave_slots.select_related("skill") if not s.skill.is_flexible]
+    standards = table(shift.event)
+    slot_needs = {s.pk: needs(s, standards, shift) for s in slots}
     placed = Counter(Assignment.objects.filter(shift=shift).values_list("oppgave_slot_id", flat=True))
     already = set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
 
@@ -227,7 +243,7 @@ def suggest(shift):
         return None if slot.capacity is None else slot.capacity - placed[slot.pk]
 
     def need(slot):
-        return max((slot.min_count or 0) - placed[slot.pk], 0)
+        return max((slot_needs[slot.pk]["minimum"] or 0) - placed[slot.pk], 0)
 
     chosen = {}
 
@@ -248,15 +264,13 @@ def suggest(shift):
             put(uid, slot, why)
             wanted -= 1
 
-    first = sorted((s for s in slots if s.skill.fills_first), key=lambda s: -need(s))
-    rest = sorted((s for s in slots if not s.skill.fills_first), key=lambda s: -need(s))
-    for slot in first:
-        fill(slot, anyone=True)
-    for slot in rest:
-        fill(slot, anyone=False)
+    # Critical oppgaver first, and they may take people who didn't ask for them.
+    for slot in sorted(slots, key=lambda s: (RANK[slot_needs[s.pk]["priority"]], -need(s))):
+        fill(slot, anyone=slot_needs[slot.pk]["priority"] == "critical")
 
     def crowding(slot):
-        return placed[slot.pk] / (slot.capacity or slot.min_count or 10)
+        wanted = slot_needs[slot.pk]
+        return placed[slot.pk] / (wanted["target"] or slot.capacity or wanted["minimum"] or 10)
 
     for uid in sorted((u for u in unplaced if u not in chosen), key=lambda u: (options(u), u)):
         fits = [(fit(uid, s), s) for s in slots if room(s) != 0]
