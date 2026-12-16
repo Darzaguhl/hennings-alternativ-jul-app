@@ -301,6 +301,7 @@ class EventSerializer(serializers.ModelSerializer):
             "rating_visibility",
             "max_oppgaver_per_vakt",
             "max_consecutive_shifts",
+            "warn_consecutive_shifts",
             "x1_min_shifts",
             "x1_min_core_shifts",
             "x1_core_first",
@@ -315,6 +316,7 @@ class EventSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "max_oppgaver_per_vakt": {"min_value": 1},
             "max_consecutive_shifts": {"min_value": 1},
+            "warn_consecutive_shifts": {"min_value": 1},
             "x1_min_shifts": {"min_value": 1},
         }
 
