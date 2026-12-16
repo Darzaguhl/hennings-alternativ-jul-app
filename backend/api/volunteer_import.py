@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 
+from .inarow import breaches
 from .models import OppgaveSlot, ShiftSignup, Skill, User, X1Signup
 
 MAX_ROWS = 5000
@@ -261,6 +262,8 @@ def import_volunteers(event, upload, dry_run=False):
         "unknown_vakter": {},
         "skipped": [],
         "ignored_columns": ignored,
+        "rule_breaks": [],
+        "rule_breaks_total": 0,
     }
 
     people = {}
@@ -287,8 +290,10 @@ def import_volunteers(event, upload, dry_run=False):
     with transaction.atomic():
         vakter = _Vakter(event)
         oppgaver = _Oppgaver()
+        touched = []
         for person in people.values():
             user, created = _get_or_update_user(person)
+            touched.append(user)
             report["people_new" if created else "people_existing"] += 1
 
             wishes = [oppgaver.get(n) for n in person["oppgaver"] if not oppgaver.is_flexible_name(n)]
@@ -316,6 +321,13 @@ def import_volunteers(event, upload, dry_run=False):
                 ShiftSignup.objects.create(oppgave_slot=slot, user=user)
                 report["signups_created"] += 1
 
+        # The signup rules don't apply here, but the organisers should know who
+        # breaks them: too many vakter in a row, or two that clash.
+        broken = breaches(event, touched)
+        report["rule_breaks_total"] = len(broken)
+        report["rule_breaks"] = [
+            {"name": f"{u.first_name} {u.last_name}".strip() or u.email, "reason": why} for u, why in broken[:100]
+        ]
         report["new_oppgaver"] = oppgaver.created
         if dry_run:
             transaction.set_rollback(True)
