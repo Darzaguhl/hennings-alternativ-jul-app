@@ -66,6 +66,12 @@ class User(AbstractUser):
         help_text="Freeform background: previous experience, education, certifications.",
     )
     about = models.TextField(blank=True, help_text="Freeform 'tell us about yourself' from signup.")
+    deleted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Set when the person's details were erased (see api/erasure.py). The account is then only an "
+        "anonymous «Slettet bruker» that attendance and placements still point to.",
+    )
     admin_notes = models.TextField(
         blank=True,
         help_text="Private notes for admins only, e.g. behavior from previous years. "

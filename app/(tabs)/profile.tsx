@@ -25,6 +25,36 @@ export default function ProfileScreen() {
     router.replace("/login");
   };
 
+  // «Slett konto» (an App Store requirement): the details are erased on the server, and
+  // what happened -- who turned up, where they were placed -- stays without a name.
+  const [deleting, setDeleting] = useState(false);
+  const [confirmWord, setConfirmWord] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const deleteAccount = async () => {
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const response = await apiFetch("/api/users/me/delete/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: confirmWord.trim() }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setDeleteError(body?.detail || "Kunne ikke slette kontoen. Prøv igjen.");
+        return;
+      }
+      await logout();
+      router.replace("/login");
+    } catch {
+      setDeleteError("Kunne ikke slette kontoen. Sjekk nettforbindelsen og prøv igjen.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const saveName = async () => {
     if (!currentUser) return;
     setSaving(true);
@@ -80,6 +110,37 @@ export default function ProfileScreen() {
         <Button label="Lagre navn" busy={saving} onPress={saveName} />
       </Card>
       <Button label="Logg ut" variant="danger" onPress={handleLogout} />
+      <Card>
+        <Text style={text.heading}>Slett konto</Text>
+        <Text style={text.muted}>
+          Navn, kontaktopplysninger, notater og innlogginger slettes for godt. Hvem som møtte og hvor de var, blir stående
+          uten navn, så arrangørene beholder tallene sine. Du kan melde deg på igjen senere som ny frivillig.
+        </Text>
+        {deleting ? (
+          <>
+            <TextInput
+              style={styles.input}
+              value={confirmWord}
+              onChangeText={setConfirmWord}
+              placeholder="Skriv SLETT for å bekrefte"
+              placeholderTextColor={colors.ink400}
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+            {deleteError ? <Text style={text.error}>{deleteError}</Text> : null}
+            <Button
+              label="Slett kontoen min for alltid"
+              variant="danger"
+              busy={deleteBusy}
+              disabled={confirmWord.trim() !== "SLETT"}
+              onPress={deleteAccount}
+            />
+            <Button label="Avbryt" variant="secondary" onPress={() => { setDeleting(false); setConfirmWord(""); setDeleteError(""); }} />
+          </>
+        ) : (
+          <Button label="Slett kontoen min" variant="danger" onPress={() => setDeleting(true)} />
+        )}
+      </Card>
     </Screen>
   );
 }
