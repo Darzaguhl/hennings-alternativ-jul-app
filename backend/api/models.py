@@ -177,6 +177,13 @@ class Event(models.Model):
         default=2,
         help_text="Most vakter in a row one volunteer may sign up for. Blank = no limit.",
     )
+    warn_consecutive_shifts = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        default=3,
+        help_text="The leader view marks someone on this many vakter in a row (amber), and on more (red). "
+        "A warning only, it stops nothing. Blank = no warning.",
+    )
     x1_min_shifts = models.PositiveSmallIntegerField(default=3, help_text="Vaktleder (X1): vakter needed in total.")
     x1_min_core_shifts = models.PositiveSmallIntegerField(
         default=2, help_text="Vaktleder (X1): how many of those must be in the core range (0 = no such demand)."

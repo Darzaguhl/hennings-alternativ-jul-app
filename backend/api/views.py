@@ -16,6 +16,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
+from .leader_grid import leader_grid
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -1017,6 +1018,16 @@ class EventViewSet(viewsets.ModelViewSet):
         if not _can_view_pool(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
         return Response(overview(event))
+
+    @action(detail=True, methods=["get"], url_path="leader-grid")
+    def leaders_overview(self, request, pk=None):
+        """Who leads which oppgave on which vakt, and how many vakter in a row
+        each leader has. Staff and oppgave leaders may look; changing leaders
+        stays an admin job (the oppgave slot's leader_ids)."""
+        event = self.get_object()
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user)))
 
     @action(detail=True, methods=["get"], url_path="pool")
     def pool(self, request, pk=None):
