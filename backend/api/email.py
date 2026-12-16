@@ -26,12 +26,12 @@ def send_invite_email(invite) -> bool:
         logger.info("RESEND_API_KEY not set; skipping invite email. Link: %s", accept_url)
         return True
 
-    # The role names in the model are English; the email is Norwegian, and
-    # door check-in is an access rather than a role you are "invited as".
+    # The role names in the model are English; the email is Norwegian. «Koordinator» is what the
+    # dashboard calls the check-in staff access.
     invited = {
         Membership.ROLE_OWNER: "som eier",
         Membership.ROLE_ADMIN: "som admin",
-        Membership.ROLE_CHECKIN_STAFF: "til innsjekk i døra",
+        Membership.ROLE_CHECKIN_STAFF: "som koordinator",
     }[invite.role]
     payload = {
         "from": settings.RESEND_FROM_EMAIL,
