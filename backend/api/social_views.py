@@ -1,4 +1,4 @@
-"""Endpoints for "Sign in with Google / Microsoft" -- see api/social.py for
+"""Endpoints for the Azure sign-in (Google, Apple, Meta, e-mail code) -- see api/social.py for
 how a token is verified and api/models.SocialIdentity for what is stored.
 
 The provider proves who someone is; what they may *do* still comes only from
@@ -113,7 +113,7 @@ def social_login(request):
                     return _error(
                         "password_account",
                         "This e-mail already has an account with a password. Sign in with your password first, "
-                        "then connect your Google/Microsoft account from there.",
+                        "then connect your Azure/Google/Apple sign-in from there.",
                         status.HTTP_409_CONFLICT,
                     )
                 _revoke_sessions(user)

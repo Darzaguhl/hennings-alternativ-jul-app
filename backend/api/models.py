@@ -1052,10 +1052,10 @@ class AbsenceExcuse(models.Model):
 
 
 class SocialIdentity(models.Model):
-    """Links a User to an account at an external identity provider
-    ("Sign in with Google/Microsoft"). The provider only ever proves *who
+    """Links a User to an account at an external identity provider (the Azure
+    sign-in, which fronts Google, Apple, Meta and an e-mail code). The provider only ever proves *who
     someone is*; it never grants anything here -- admin/leader access stays
-    entirely in our own Memberships and shift leaders, so linking a Google
+    entirely in our own Memberships and shift leaders, so linking a sign-in
     account to a staff user doesn't change what that user can do.
 
     Looked up by (provider, subject), not e-mail: a person can change their
@@ -1063,11 +1063,7 @@ class SocialIdentity(models.Model):
     identity by registering an address. One identity per provider per user (several for Azure sign-in).
     """
 
-    PROVIDER_CHOICES = (
-        ("google", "Google"),
-        ("microsoft", "Microsoft"),
-        ("entra", "Azure sign-in (Google, Apple, Meta, e-mail code)"),
-    )
+    PROVIDER_CHOICES = (("entra", "Azure sign-in (Google, Apple, Meta, e-mail code)"),)
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="social_identities")
     provider = models.CharField(max_length=20, choices=PROVIDER_CHOICES)

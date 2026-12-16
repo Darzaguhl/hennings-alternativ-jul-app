@@ -49,14 +49,13 @@ interface AuthUser {
   last_name: string;
 }
 
-// Which "Sign in with Google/Microsoft" options the backend has switched on,
+// Whether the Azure sign-in (Google, Apple, Meta, e-mail code) is switched on,
 // plus their public client IDs (not secrets). Empty when none are set up.
 export interface SocialProviders {
-  google?: { client_id: string };
-  microsoft?: { client_id: string };
+  entra?: { client_id: string; authority: string };
 }
 
-export type SocialProvider = "google" | "microsoft";
+export type SocialProvider = "entra";
 
 interface SocialLoginResult {
   created: boolean;
@@ -231,7 +230,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, []);
 
-  // Google/Microsoft ID token -> our own session (the backend verifies the
+  // The Azure sign-in's ID token -> our own session (the backend verifies the
   // token and creates a volunteer account for a new e-mail). Never grants a
   // role: admin/leader access still comes only from our own memberships.
   const socialLogin = useCallback(

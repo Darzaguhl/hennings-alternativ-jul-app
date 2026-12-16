@@ -199,3 +199,19 @@ class EntraLoginTests(EntraBase):
         client.force_authenticate(user=user)
         reply = client.delete("/api/auth/social/identities/entra/")
         self.assertEqual((reply.status_code, reply.data["code"]), (400, "last_login_method"))
+
+
+class OldDirectLinksTests(TestCase):
+    def test_the_migration_clears_the_old_google_and_microsoft_links_and_keeps_the_azure_ones(self):
+        import importlib
+
+        from django.apps import apps
+
+        migration = importlib.import_module("api.migrations.0053_remove_direct_google_microsoft")
+        kari = User.objects.create_user(username="k@example.com", email="k@example.com")
+        for provider, subject in (("google", "g"), ("microsoft", "m"), ("entra", "e")):
+            SocialIdentity.objects.create(user=kari, provider=provider, subject=subject)
+        migration.drop_direct_links(apps, None)
+        self.assertEqual(list(SocialIdentity.objects.values_list("provider", flat=True)), ["entra"])
+        # The person and their account are untouched.
+        self.assertTrue(User.objects.filter(pk=kari.pk, is_active=True).exists())

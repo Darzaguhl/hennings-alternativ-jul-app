@@ -67,7 +67,7 @@ urlpatterns = [
     path('crm/plan-year/', crm_plan_year, name='crm-plan-year'),
     path('crm/summary/', crm_summary, name='crm-summary'),
     path('crm/import/', crm_import, name='crm-import'),
-    # "Sign in with Google / Microsoft" -- see api/social_views.py.
+    # The Azure sign-in (Google, Apple, Meta, e-mail code) -- see api/social_views.py.
     path('auth/social/providers/', social_providers, name='social-providers'),
     path('auth/social/', social_login, name='social-login'),
     path('auth/social/identities/', social_identities, name='social-identities'),

@@ -3870,10 +3870,6 @@ class AttendanceTests(TestCase):
         self.assertFalse(AbsenceExcuse.objects.exists())
 
 
-GOOGLE_WEB = "web-client.apps.googleusercontent.com"
-GOOGLE_IOS = "ios-client.apps.googleusercontent.com"
-MS_CLIENT = "00000000-ms-client"
-MS_PERSONAL_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad"
 MS_WORK_TENANT = "11111111-2222-3333-4444-555555555555"
 
 
@@ -3899,164 +3895,7 @@ class _FakeJwkClient:
         return mock.Mock(key=self.public_key)
 
 
-@override_settings(
-    GOOGLE_OAUTH_WEB_CLIENT_ID=GOOGLE_WEB,
-    GOOGLE_OAUTH_EXTRA_CLIENT_IDS=[GOOGLE_IOS],
-    MICROSOFT_OAUTH_CLIENT_ID=MS_CLIENT,
-)
-class SocialTokenVerificationTests(TestCase):
-    """api/social.py: ID tokens are checked for signature, issuer, audience
-    and expiry, and the e-mail is only called verified when the provider
-    really vouches for it."""
-
-    @classmethod
-    def setUpClass(cls):
-        # Not setUpTestData: Django deep-copies those attributes per test,
-        # and RSA key objects can't be copied. Generating keys is slow-ish,
-        # so do it once per class.
-        super().setUpClass()
-        cls.private_pem, cls.public_key = _rsa_keypair()
-        cls.other_pem, _ = _rsa_keypair()
-
-    def setUp(self):
-        patcher = mock.patch("api.social._jwk_client", return_value=_FakeJwkClient(self.public_key))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _mint(self, claims, key=None):
-        import jwt
-
-        now = int(time.time())
-        payload = {"iat": now, "exp": now + 600, **claims}
-        return jwt.encode(payload, key or self.private_pem, algorithm="RS256", headers={"kid": "test"})
-
-    def _google(self, **overrides):
-        claims = {
-            "iss": "https://accounts.google.com", "aud": GOOGLE_WEB, "sub": "g-123",
-            "email": "Kari@Example.com", "email_verified": True, "given_name": "Kari", "family_name": "Nordmann",
-        }
-        claims.update(overrides)
-        return self._mint(claims)
-
-    def _microsoft(self, tenant=MS_PERSONAL_TENANT, **overrides):
-        claims = {
-            "iss": f"https://login.microsoftonline.com/{tenant}/v2.0", "tid": tenant, "aud": MS_CLIENT,
-            "sub": "m-456", "email": "Ola@Example.com", "name": "Ola Hansen",
-        }
-        claims.update(overrides)
-        return self._mint(claims)
-
-    def test_valid_google_token(self):
-        from .social import verify_id_token
-
-        claims = verify_id_token("google", self._google())
-
-        self.assertEqual(
-            (claims.subject, claims.email, claims.email_verified, claims.first_name, claims.last_name),
-            ("g-123", "kari@example.com", True, "Kari", "Nordmann"),
-        )
-
-    def test_google_accepts_any_configured_client_id_as_audience(self):
-        from .social import verify_id_token
-
-        self.assertEqual(verify_id_token("google", self._google(aud=GOOGLE_IOS)).subject, "g-123")
-
-    def test_google_rejects_token_minted_for_another_app(self):
-        from .social import SocialAuthError, verify_id_token
-
-        with self.assertRaises(SocialAuthError) as ctx:
-            verify_id_token("google", self._google(aud="someone-elses-app"))
-        self.assertEqual(ctx.exception.code, "invalid_token")
-
-    def test_google_rejects_wrong_issuer_expired_and_badly_signed_tokens(self):
-        from .social import SocialAuthError, verify_id_token
-
-        bad = [
-            self._google(iss="https://evil.example.com"),
-            self._google(exp=int(time.time()) - 60),
-            self._mint(
-                {"iss": "https://accounts.google.com", "aud": GOOGLE_WEB, "sub": "x", "email": "a@b.no"}, key=self.other_pem
-            ),
-            "not.a.jwt",
-        ]
-        for token in bad:
-            with self.assertRaises(SocialAuthError):
-                verify_id_token("google", token)
-
-    def test_google_unverified_email_is_reported_as_such(self):
-        from .social import verify_id_token
-
-        self.assertFalse(verify_id_token("google", self._google(email_verified=False)).email_verified)
-        self.assertTrue(verify_id_token("google", self._google(email_verified="true")).email_verified)
-        claims = verify_id_token("google", self._google(email_verified=None))
-        self.assertFalse(claims.email_verified)
-
-    def test_microsoft_personal_account_email_is_verified_and_name_is_split(self):
-        from .social import verify_id_token
-
-        claims = verify_id_token("microsoft", self._microsoft())
-
-        self.assertEqual((claims.email, claims.email_verified), ("ola@example.com", True))
-        self.assertEqual((claims.first_name, claims.last_name), ("Ola", "Hansen"))
-
-    def test_microsoft_personal_account_falls_back_to_preferred_username(self):
-        from .social import verify_id_token
-
-        token = self._microsoft(email=None, preferred_username="Ola@Outlook.com")
-        claims = verify_id_token("microsoft", token)
-        self.assertEqual((claims.email, claims.email_verified), ("ola@outlook.com", True))
-
-    def test_microsoft_work_account_email_is_not_trusted_without_domain_proof(self):
-        from .social import verify_id_token
-
-        self.assertFalse(verify_id_token("microsoft", self._microsoft(tenant=MS_WORK_TENANT)).email_verified)
-        proven = verify_id_token("microsoft", self._microsoft(tenant=MS_WORK_TENANT, xms_edov=True))
-        self.assertTrue(proven.email_verified)
-
-    def test_microsoft_work_account_never_trusts_preferred_username(self):
-        from .social import verify_id_token
-
-        token = self._microsoft(tenant=MS_WORK_TENANT, email=None, preferred_username="boss@victim.no")
-        claims = verify_id_token("microsoft", token)
-        self.assertEqual((claims.email, claims.email_verified), ("", False))
-
-    def test_microsoft_rejects_issuer_that_does_not_match_tenant(self):
-        from .social import SocialAuthError, verify_id_token
-
-        token = self._microsoft(iss=f"https://login.microsoftonline.com/{MS_WORK_TENANT}/v2.0")  # tid says personal
-        with self.assertRaises(SocialAuthError):
-            verify_id_token("microsoft", token)
-
-    def test_microsoft_rejects_wrong_audience(self):
-        from .social import SocialAuthError, verify_id_token
-
-        with self.assertRaises(SocialAuthError):
-            verify_id_token("microsoft", self._microsoft(aud="another-client"))
-
-    def test_unknown_provider_and_empty_token_rejected(self):
-        from .social import SocialAuthError, verify_id_token
-
-        for provider, token in (("apple", "x"), ("google", ""), ("google", None), ("google", 123)):
-            with self.assertRaises(SocialAuthError):
-                verify_id_token(provider, token)
-
-    def test_unconfigured_provider_is_reported_as_not_set_up(self):
-        from .social import SocialAuthError, verify_id_token
-
-        with override_settings(GOOGLE_OAUTH_WEB_CLIENT_ID="", GOOGLE_OAUTH_EXTRA_CLIENT_IDS=[]):
-            with self.assertRaises(SocialAuthError) as ctx:
-                verify_id_token("google", self._google())
-        self.assertEqual((ctx.exception.code, ctx.exception.status), ("provider_not_configured", 503))
-        with override_settings(MICROSOFT_OAUTH_CLIENT_ID=""):
-            with self.assertRaises(SocialAuthError) as ctx:
-                verify_id_token("microsoft", self._microsoft())
-        self.assertEqual(ctx.exception.status, 503)
-
-
-@override_settings(
-    GOOGLE_OAUTH_WEB_CLIENT_ID=GOOGLE_WEB,
-    MICROSOFT_OAUTH_CLIENT_ID=MS_CLIENT,
-)
+@override_settings(ENTRA_TENANT_ID="t", ENTRA_TENANT_SUBDOMAIN="s", ENTRA_CLIENT_ID="c")
 class SocialLoginTests(TestCase):
     """POST /api/auth/social/ and friends. The token check itself is covered
     above; here the verified claims are supplied directly."""
@@ -4069,7 +3908,7 @@ class SocialLoginTests(TestCase):
         from .social import SocialClaims
 
         base = dict(
-            provider="google", subject="g-1", email="kari@example.com", email_verified=True,
+            provider="entra", subject="g-1", email="kari@example.com", email_verified=True,
             first_name="Kari", last_name="Nordmann",
         )
         base.update(overrides)
@@ -4078,7 +3917,7 @@ class SocialLoginTests(TestCase):
     def _login(self, claims=None, **body):
         with mock.patch("api.social_views.verify_id_token", return_value=claims or self._claims()):
             return self.client.post(
-                "/api/auth/social/", {"provider": "google", "id_token": "tok", **body}, format="json"
+                "/api/auth/social/", {"provider": "entra", "id_token": "tok", **body}, format="json"
             )
 
     def test_unknown_email_creates_a_volunteer_account(self):
@@ -4093,7 +3932,7 @@ class SocialLoginTests(TestCase):
         self.assertFalse(user.is_staff or user.is_superuser)
         self.assertFalse(Membership.objects.filter(user=user).exists())
         identity = SocialIdentity.objects.get()
-        self.assertEqual((identity.user, identity.provider, identity.subject), (user, "google", "g-1"))
+        self.assertEqual((identity.user, identity.provider, identity.subject), (user, "entra", "g-1"))
 
     def test_issued_tokens_work_against_the_api(self):
         response = self._login()
@@ -4187,7 +4026,7 @@ class SocialLoginTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertFalse(SocialIdentity.objects.exists())
 
-        SocialIdentity.objects.create(user=user, provider="google", subject="g-1")
+        SocialIdentity.objects.create(user=user, provider="entra", subject="g-1")
         self.assertEqual(self._login().status_code, 403)
 
     def test_same_subject_cannot_be_claimed_by_a_second_email_account(self):
@@ -4205,12 +4044,14 @@ class SocialLoginTests(TestCase):
         from .social import SocialAuthError
 
         with mock.patch("api.social_views.verify_id_token", side_effect=SocialAuthError("invalid_token", "nope")):
-            response = self.client.post("/api/auth/social/", {"provider": "google", "id_token": "x"}, format="json")
+            response = self.client.post("/api/auth/social/", {"provider": "entra", "id_token": "x"}, format="json")
         self.assertEqual((response.status_code, response.data["code"]), (400, "invalid_token"))
 
     def test_garbage_token_and_unknown_provider_rejected_without_mocks(self):
-        for body in ({"provider": "google", "id_token": "garbage"}, {"provider": "apple", "id_token": "x"}, {}):
-            response = self.client.post("/api/auth/social/", body, format="json")
+        meta = {"issuer": "https://t.ciamlogin.com/t/v2.0", "jwks_uri": "https://example.invalid/keys"}
+        for body in ({"provider": "entra", "id_token": "garbage"}, {"provider": "apple", "id_token": "x"}, {}):
+            with mock.patch("api.social._entra_metadata", return_value=meta):
+                response = self.client.post("/api/auth/social/", body, format="json")
             self.assertEqual(response.status_code, 400, body)
         self.assertFalse(User.objects.exists())
 
@@ -4237,23 +4078,20 @@ class SocialLoginTests(TestCase):
         again = self._login()
         self.assertTrue(again.data["profile_complete"])
 
-    def test_microsoft_provider_creates_its_own_identity(self):
-        self._login()
-        response = self._login(self._claims(provider="microsoft", subject="m-9"))
-
-        self.assertEqual(response.status_code, 200)  # same verified address -> same (passwordless) account
-        self.assertEqual(SocialIdentity.objects.filter(user__email="kari@example.com").count(), 2)
-
-    def test_providers_endpoint_lists_only_configured_providers_with_public_ids(self):
+    def test_providers_endpoint_lists_the_azure_sign_in_only_when_it_is_set_up(self):
         response = self.client.get("/api/auth/social/providers/")
-        self.assertEqual(
-            response.data, {"google": {"client_id": GOOGLE_WEB}, "microsoft": {"client_id": MS_CLIENT}}
-        )
-        with override_settings(MICROSOFT_OAUTH_CLIENT_ID="", GOOGLE_OAUTH_WEB_CLIENT_ID=""):
+        self.assertEqual(list(response.data), ["entra"])
+        self.assertEqual(response.data["entra"]["client_id"], "c")
+        with override_settings(ENTRA_CLIENT_ID=""):
             self.assertEqual(self.client.get("/api/auth/social/providers/").data, {})
 
+    def test_the_old_direct_google_and_microsoft_sign_in_is_gone(self):
+        for provider in ("google", "microsoft"):
+            response = self.client.post("/api/auth/social/", {"provider": provider, "id_token": "x"}, format="json")
+            self.assertEqual((response.status_code, response.data["code"]), (400, "unknown_provider"), provider)
 
-@override_settings(GOOGLE_OAUTH_WEB_CLIENT_ID=GOOGLE_WEB, MICROSOFT_OAUTH_CLIENT_ID=MS_CLIENT)
+
+@override_settings(ENTRA_TENANT_ID="t", ENTRA_TENANT_SUBDOMAIN="s", ENTRA_CLIENT_ID="c")
 class SocialLinkingTests(TestCase):
     """Connecting / disconnecting a provider from a signed-in account -- how
     someone with a password (e.g. an admin) gets social sign-in."""
@@ -4267,11 +4105,11 @@ class SocialLinkingTests(TestCase):
     def _claims(self, **overrides):
         from .social import SocialClaims
 
-        base = dict(provider="google", subject="g-boss", email="boss@gmail.com", email_verified=True, first_name="", last_name="")
+        base = dict(provider="entra", subject="g-boss", email="boss@gmail.com", email_verified=True, first_name="", last_name="")
         base.update(overrides)
         return SocialClaims(**base)
 
-    def _link(self, claims=None, provider="google"):
+    def _link(self, claims=None, provider="entra"):
         with mock.patch("api.social_views.verify_id_token", return_value=claims or self._claims()):
             return self.client.post("/api/auth/social/identities/", {"provider": provider, "id_token": "t"}, format="json")
 
@@ -4279,7 +4117,7 @@ class SocialLinkingTests(TestCase):
         response = self._link()
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual([i["provider"] for i in response.data], ["google"])
+        self.assertEqual([i["provider"] for i in response.data], ["entra"])
         identity = SocialIdentity.objects.get()
         self.assertEqual((identity.user, identity.subject), (self.user, "g-boss"))
 
@@ -4290,7 +4128,7 @@ class SocialLinkingTests(TestCase):
         self.client.force_authenticate(user=None)
         with mock.patch("api.social_views.verify_id_token", return_value=self._claims()):
             response = self.client.post(
-                "/api/auth/social/", {"provider": "google", "id_token": "t", "create": False}, format="json"
+                "/api/auth/social/", {"provider": "entra", "id_token": "t", "create": False}, format="json"
             )
 
         self.assertEqual(response.status_code, 200)
@@ -4306,46 +4144,34 @@ class SocialLinkingTests(TestCase):
 
     def test_identity_belonging_to_someone_else_cannot_be_linked(self):
         other = User.objects.create_user(username="ola@example.com", email="ola@example.com")
-        SocialIdentity.objects.create(user=other, provider="google", subject="g-boss")
+        SocialIdentity.objects.create(user=other, provider="entra", subject="g-boss")
 
         response = self._link()
 
         self.assertEqual((response.status_code, response.data["code"]), (409, "already_linked"))
         self.assertEqual(SocialIdentity.objects.get().user, other)
 
-    def test_only_one_identity_per_provider(self):
-        self._link()
-        response = self._link(self._claims(subject="g-second"))
-
-        self.assertEqual((response.status_code, response.data["code"]), (409, "provider_already_linked"))
-
-    def test_can_link_both_providers(self):
-        self._link()
-        response = self._link(self._claims(provider="microsoft", subject="m-1"), provider="microsoft")
-
-        self.assertEqual([i["provider"] for i in response.data], ["google", "microsoft"])
-
     def test_list_shows_only_my_own_identities(self):
         self._link()
         other = User.objects.create_user(username="ola@example.com", email="ola@example.com")
-        SocialIdentity.objects.create(user=other, provider="microsoft", subject="m-ola")
+        SocialIdentity.objects.create(user=other, provider="entra", subject="m-ola")
 
         response = self.client.get("/api/auth/social/identities/")
-        self.assertEqual([i["provider"] for i in response.data], ["google"])
+        self.assertEqual([i["provider"] for i in response.data], ["entra"])
 
     def test_unlink(self):
         self._link()
 
-        self.assertEqual(self.client.delete("/api/auth/social/identities/google/").status_code, 204)
+        self.assertEqual(self.client.delete("/api/auth/social/identities/entra/").status_code, 204)
         self.assertFalse(SocialIdentity.objects.exists())
-        self.assertEqual(self.client.delete("/api/auth/social/identities/google/").status_code, 404)
+        self.assertEqual(self.client.delete("/api/auth/social/identities/entra/").status_code, 404)
 
     def test_cannot_unlink_the_only_way_to_sign_in(self):
         self.user.set_unusable_password()
         self.user.save()
         self._link()
 
-        response = self.client.delete("/api/auth/social/identities/google/")
+        response = self.client.delete("/api/auth/social/identities/entra/")
 
         self.assertEqual((response.status_code, response.data["code"]), (400, "last_login_method"))
         self.assertEqual(SocialIdentity.objects.count(), 1)
@@ -4356,25 +4182,25 @@ class SocialLinkingTests(TestCase):
         self._link()
         self._link(self._claims(provider="microsoft", subject="m-1"), provider="microsoft")
 
-        self.assertEqual(self.client.delete("/api/auth/social/identities/google/").status_code, 204)
+        self.assertEqual(self.client.delete("/api/auth/social/identities/entra/").status_code, 204)
 
     def test_cannot_unlink_someone_elses_identity(self):
         other = User.objects.create_user(username="ola@example.com", email="ola@example.com")
-        SocialIdentity.objects.create(user=other, provider="google", subject="g-ola")
+        SocialIdentity.objects.create(user=other, provider="entra", subject="g-ola")
 
-        self.assertEqual(self.client.delete("/api/auth/social/identities/google/").status_code, 404)
+        self.assertEqual(self.client.delete("/api/auth/social/identities/entra/").status_code, 404)
         self.assertEqual(SocialIdentity.objects.count(), 1)
 
     def test_link_endpoints_need_authentication(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get("/api/auth/social/identities/").status_code, 401)
         self.assertEqual(self.client.post("/api/auth/social/identities/", {}, format="json").status_code, 401)
-        self.assertEqual(self.client.delete("/api/auth/social/identities/google/").status_code, 401)
+        self.assertEqual(self.client.delete("/api/auth/social/identities/entra/").status_code, 401)
 
 
-@override_settings(GOOGLE_OAUTH_WEB_CLIENT_ID=GOOGLE_WEB, MICROSOFT_OAUTH_CLIENT_ID=MS_CLIENT)
+@override_settings(ENTRA_TENANT_ID="t", ENTRA_TENANT_SUBDOMAIN="s", ENTRA_CLIENT_ID="c")
 class LegacyEmailAccountsStillWorkTests(TestCase):
-    """Social sign-in is purely additive: with Google/Microsoft switched on,
+    """Social sign-in is purely additive: with the Azure sign-in switched on,
     accounts that only ever used an e-mail address -- with a password, or
     the passwordless website registration -- keep working exactly as before,
     and an account never needs a provider linked."""
@@ -4424,10 +4250,10 @@ class LegacyEmailAccountsStillWorkTests(TestCase):
     def test_account_created_by_social_sign_in_can_add_an_e_mail_password_later(self):
         from .social import SocialClaims
 
-        claims = SocialClaims("google", "g-1", "kari@example.com", True, "Kari", "Nordmann")
+        claims = SocialClaims("entra", "g-1", "kari@example.com", True, "Kari", "Nordmann")
         with mock.patch("api.social_views.verify_id_token", return_value=claims):
             self.assertEqual(
-                self.client.post("/api/auth/social/", {"provider": "google", "id_token": "t"}, format="json").status_code,
+                self.client.post("/api/auth/social/", {"provider": "entra", "id_token": "t"}, format="json").status_code,
                 201,
             )
         user = User.objects.get(email="kari@example.com")
@@ -4454,9 +4280,9 @@ class LegacyEmailAccountsStillWorkTests(TestCase):
         user = User.objects.create_user(username="old@example.com", email="old@example.com", password="s3cret-pass!")
         from .social import SocialClaims
 
-        claims = SocialClaims("google", "g-1", "old@example.com", True, "", "")
+        claims = SocialClaims("entra", "g-1", "old@example.com", True, "", "")
         with mock.patch("api.social_views.verify_id_token", return_value=claims):
-            refused = self.client.post("/api/auth/social/", {"provider": "google", "id_token": "t"}, format="json")
+            refused = self.client.post("/api/auth/social/", {"provider": "entra", "id_token": "t"}, format="json")
 
         self.assertEqual(refused.status_code, 409)
         user.refresh_from_db()

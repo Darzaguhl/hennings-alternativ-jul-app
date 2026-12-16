@@ -1,23 +1,15 @@
-"""Verifying "Sign in with Google / Microsoft" ID tokens.
+"""Verifying the ID token of the one sign-in we accept: Azure (Microsoft Entra External ID), which
+sits in front of Google, Apple, Meta and an e-mail code.
 
-The clients (website, admin dashboard, mobile app) run the provider's own
-sign-in and hand us the resulting OpenID Connect ID token; we never see a
-password. Here we check the token the way the provider documents: signature
-against the provider's published keys, issuer, audience (it must have been
-minted for *our* client ID, not some other app's), and expiry.
+The clients (website, admin dashboard, mobile app) run the browser sign-in against the tenant and hand
+us the resulting OpenID Connect ID token; we never see a password. Here we check the token the way
+Microsoft documents: signature against the tenant's published keys, issuer, audience (it must have
+been minted for *our* client ID, not some other app's), tenant and expiry.
 
-What we trust from a verified token is *only* what the provider vouches
-for. The one subtle part is e-mail: we link and create accounts by e-mail,
-so we need the provider to have verified it.
-  * Google sets `email_verified`.
-  * Microsoft doesn't, and the `email` claim of a work/school account is
-    not guaranteed to be controlled by that person ("nOAuth": a tenant admin
-    can set any address). We therefore treat the e-mail as verified only for
-    personal Microsoft accounts (the "consumers" tenant, where the address is
-    the account itself) or when the tenant has asserted domain ownership via
-    the optional `xms_edov` claim. Anything else signs in as "unverified" and
-    is refused -- better to reject a legitimate work account than to let
-    someone claim another person's address.
+What we trust from a verified token is *only* what the tenant vouches for. The one subtle part is
+e-mail: we link and create accounts by e-mail, so we need to know the sign-in method really verified
+it. Microsoft does not document that, so it fails closed: see ENTRA_TRUSTED_IDPS in settings and
+_entra_email_verified. (Google and Microsoft used to be verified here directly; that is gone.)
 """
 
 import json
@@ -28,17 +20,8 @@ from dataclasses import dataclass
 import jwt
 from django.conf import settings
 
-PROVIDER_GOOGLE = "google"
-PROVIDER_MICROSOFT = "microsoft"
 PROVIDER_ENTRA = "entra"
-PROVIDERS = (PROVIDER_GOOGLE, PROVIDER_MICROSOFT, PROVIDER_ENTRA)
-
-GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
-GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
-
-MICROSOFT_JWKS_URL = "https://login.microsoftonline.com/common/discovery/v2.0/keys"
-# Tenant ID of personal Microsoft accounts (outlook.com, hotmail, live...).
-MICROSOFT_CONSUMERS_TENANT = "9188040d-6c67-4c5b-b112-36a304b66dad"
+PROVIDERS = (PROVIDER_ENTRA,)
 
 
 class SocialAuthError(Exception):
@@ -72,11 +55,6 @@ def _jwk_client(url):
     return _jwk_clients[url]
 
 
-def google_client_ids():
-    ids = [settings.GOOGLE_OAUTH_WEB_CLIENT_ID, *settings.GOOGLE_OAUTH_EXTRA_CLIENT_IDS]
-    return [i for i in ids if i]
-
-
 def entra_configured():
     return bool(settings.ENTRA_CLIENT_ID and settings.ENTRA_TENANT_ID and settings.ENTRA_TENANT_SUBDOMAIN)
 
@@ -90,10 +68,6 @@ def configured_providers():
     """What the clients may offer, plus the *public* web client IDs they
     need to start the provider's sign-in (client IDs are not secrets)."""
     result = {}
-    if settings.GOOGLE_OAUTH_WEB_CLIENT_ID:
-        result[PROVIDER_GOOGLE] = {"client_id": settings.GOOGLE_OAUTH_WEB_CLIENT_ID}
-    if settings.MICROSOFT_OAUTH_CLIENT_ID:
-        result[PROVIDER_MICROSOFT] = {"client_id": settings.MICROSOFT_OAUTH_CLIENT_ID}
     if entra_configured():
         result[PROVIDER_ENTRA] = {"client_id": settings.ENTRA_CLIENT_ID, "authority": entra_authority()}
     return result
@@ -122,56 +96,6 @@ def _split_name(full_name):
     if not parts:
         return "", ""
     return parts[0], " ".join(parts[1:])
-
-
-def verify_google(token):
-    audiences = google_client_ids()
-    if not audiences:
-        raise SocialAuthError("provider_not_configured", "Google sign-in is not set up.", status=503)
-    payload = _decode(token, GOOGLE_JWKS_URL, audience=audiences, issuer=list(GOOGLE_ISSUERS))
-    return SocialClaims(
-        provider=PROVIDER_GOOGLE,
-        subject=str(payload["sub"]),
-        email=(payload.get("email") or "").strip().lower(),
-        email_verified=_truthy(payload.get("email_verified")),
-        first_name=payload.get("given_name") or "",
-        last_name=payload.get("family_name") or "",
-    )
-
-
-def verify_microsoft(token):
-    audience = settings.MICROSOFT_OAUTH_CLIENT_ID
-    if not audience:
-        raise SocialAuthError("provider_not_configured", "Microsoft sign-in is not set up.", status=503)
-    payload = _decode(token, MICROSOFT_JWKS_URL, audience=audience)
-
-    # The issuer embeds the tenant, so it can't be a fixed string for a
-    # multi-tenant app -- check it against the (now signature-verified)
-    # tenant claim instead.
-    tenant = payload.get("tid")
-    if not tenant or payload["iss"] != f"https://login.microsoftonline.com/{tenant}/v2.0":
-        raise SocialAuthError("invalid_token", "The sign-in could not be verified. Try again.")
-
-    personal = tenant == MICROSOFT_CONSUMERS_TENANT
-    email = (payload.get("email") or "").strip().lower()
-    if not email and personal:
-        # Personal-account tokens often carry the address only as the
-        # username; for those it is the account itself.
-        email = (payload.get("preferred_username") or "").strip().lower()
-    first, last = payload.get("given_name") or "", payload.get("family_name") or ""
-    if not (first or last):
-        first, last = _split_name(payload.get("name"))
-    return SocialClaims(
-        provider=PROVIDER_MICROSOFT,
-        # `sub` is only unique per app registration; `oid` is the stable
-        # per-account id across apps, but we only ever see our own app, so
-        # `sub` is the right, stable key for us.
-        subject=str(payload["sub"]),
-        email=email if "@" in email else "",
-        email_verified=bool(email) and (personal or _truthy(payload.get("xms_edov"))),
-        first_name=first,
-        last_name=last,
-    )
 
 
 _entra_metadata_cache = {}
@@ -241,6 +165,4 @@ def verify_id_token(provider, token):
         raise SocialAuthError("unknown_provider", "Unknown sign-in provider.")
     if not token or not isinstance(token, str):
         raise SocialAuthError("invalid_token", "The sign-in could not be verified. Try again.")
-    if provider == PROVIDER_ENTRA:
-        return verify_entra(token)
-    return verify_google(token) if provider == PROVIDER_GOOGLE else verify_microsoft(token)
+    return verify_entra(token)

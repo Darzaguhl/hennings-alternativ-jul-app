@@ -73,6 +73,13 @@ Only identifiers, no secrets:
 With the last two empty nobody is matched to an existing account by e-mail: only an identity
 that is already linked can sign in. That is deliberate, so a mistake here fails closed.
 
+## Until this works there is no social sign-in
+The old direct Google and Microsoft sign-in has been removed (backend, website, dashboard and app,
+and their links to accounts). Until the Azure sign-in exists and the clients are built against it,
+everyone signs in with e-mail and password, and those who had signed in with Google or Microsoft
+can use «Glemt passord» to set one. Once Azure works, they sign in through it and are matched to
+their account by e-mail (needs `ENTRA_TRUSTED_IDPS`, see above).
+
 ## Things to know
 - Signing in with Google and later with Apple makes **two** Azure users for one person. The
   backend allows several Azure identities per account and ties them together by e-mail.

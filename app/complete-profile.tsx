@@ -17,7 +17,7 @@ import { useAuth } from "./AuthContext";
 
 const BIRTHDATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-// Shown once after someone's first Google/Microsoft sign-in: that creates an
+// Shown once after someone's first social sign-in: that creates an
 // account with only a name and e-mail, but the organisation needs phone,
 // address and birthdate on file for every volunteer (the website's signup
 // form collects the same). Saved via the same PATCH the website uses.
