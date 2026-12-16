@@ -142,6 +142,28 @@ class LiveTests(PlanningBase):
         self.mark(self.kari)
         self.assertTrue(self.client.get(url).data["assignments"][0]["on_station"])
 
+    def test_the_leader_is_told_only_after_checking_in(self):
+        self.client.force_authenticate(user=self.kari)
+        url = f"/api/events/{self.event.id}/my-schedule/"
+        before = self.client.get(url).data
+        self.assertEqual(before["assignments"], [])
+        self.assertNotIn("Leader", str(before))
+        self.arrive(self.kari)
+        after = self.client.get(url).data
+        self.assertEqual(after["assignments"][0]["leaders"], ["Leader"])
+        self.assertTrue(all("leaders" not in s for s in after["signups"]))
+
+    def test_every_leader_is_named_but_never_yourself_or_their_contact_details(self):
+        self.kitchen.leaders.add(self.ola)
+        self.arrive(self.kari)
+        self.client.force_authenticate(user=self.kari)
+        data = self.client.get(f"/api/events/{self.event.id}/my-schedule/").data
+        self.assertEqual(data["assignments"][0]["leaders"], ["Leader", "Ola"])
+        self.assertNotIn("@example.com", str(data))
+        # A leader who is placed on their own oppgave isn't told they lead themselves.
+        self.kitchen.leaders.add(self.kari)
+        self.assertEqual(self.client.get(f"/api/events/{self.event.id}/my-schedule/").data["assignments"][0]["leaders"], ["Leader", "Ola"])
+
     def test_the_live_page_says_who_is_on_a_long_stretch(self):
         later = self.vakt("Etter", self.later + datetime.timedelta(days=1))
         ShiftSignup.objects.create(oppgave_slot=make_slot(later, skill_name="Vertskap"), user=self.kari)

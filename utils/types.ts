@@ -46,6 +46,8 @@ export interface ScheduleEntry {
   // Only on assignments: at their station («på plass»). True from checking in
   // unless the event asks for a check-in at the station too.
   on_station?: boolean;
+  // Only on assignments, which are only listed once checked in: who leads this oppgave on this vakt (names only).
+  leaders?: string[];
 }
 
 export interface Schedule {

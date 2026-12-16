@@ -847,8 +847,19 @@ class EventViewSet(viewsets.ModelViewSet):
             return (
                 model.objects.filter(event=event, user=request.user)
                 .select_related("oppgave_slot__shift", "oppgave_slot__skill")
+                .prefetch_related("oppgave_slot__leaders")
                 .order_by("date", "oppgave_slot__shift__start_time", "oppgave_slot__skill__name")
             )
+
+        def leaders_of(row):
+            """Who leads this oppgave on this vakt, by name only (never contact
+            details), and never yourself."""
+            names = [
+                f"{u.first_name} {u.last_name}".strip()
+                for u in row.oppgave_slot.leaders.all()
+                if u.pk != request.user.pk
+            ]
+            return sorted(n for n in names if n)
 
         # The vakt a check-in would be for now, if it is one of theirs.
         current = choose_vakt(event, request.user)
@@ -867,7 +878,13 @@ class EventViewSet(viewsets.ModelViewSet):
                 "signups": [entry(s) for s in mine(ShiftSignup)],
                 "assignments": [
                     # Checked in is the same as at the station, unless the event asks for more.
-                    {**entry(a), "on_station": a.on_station_at is not None or not event.station_checkin}
+                    # Who leads it is told only to someone who has checked in for the vakt: this
+                    # list is limited to those, signups never carry it.
+                    {
+                        **entry(a),
+                        "on_station": a.on_station_at is not None or not event.station_checkin,
+                        "leaders": leaders_of(a),
+                    }
                     for a in mine(Assignment)
                     if a.shift_id in arrived_on
                 ],

@@ -108,6 +108,11 @@ export default function TodayScreen() {
               <Text style={text.muted}>
                 {a.shift_title} · {timeRange(a.start_time, a.end_time)}
               </Text>
+              {a.leaders && a.leaders.length > 0 ? (
+                <Text style={text.strong}>
+                  {a.leaders.length === 1 ? "Leder" : "Ledere"}: {a.leaders.join(", ")}
+                </Text>
+              ) : null}
               {schedule.station_checkin && a.shift === schedule.current_shift?.id ? (
                 <View style={styles.badges}>
                   {a.on_station ? (
