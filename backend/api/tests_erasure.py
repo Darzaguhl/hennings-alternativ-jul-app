@@ -29,7 +29,7 @@ class ErasureBase(PlanningBase):
         self.signup = ShiftSignup.objects.get(user=self.kari, oppgave_slot=self.kitchen)
         self.signup.experience_notes, self.signup.has_relevant_experience = "Kokk i 5 år", True
         self.signup.save()
-        SocialIdentity.objects.create(user=self.kari, provider="google", subject="g-1", email="kari@example.com")
+        SocialIdentity.objects.create(user=self.kari, provider="entra", subject="g-1", email="kari@example.com")
         PushDevice.objects.create(user=self.kari, token="ExponentPushToken[abc]")
         PasswordSetupToken.objects.create(user=self.kari)
         X1Signup.objects.create(event=self.event, user=self.kari)
