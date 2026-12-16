@@ -32,7 +32,7 @@ User = get_user_model()
 class SkillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Skill
-        fields = ["id", "name", "is_flexible", "fills_first"]
+        fields = ["id", "name", "is_flexible", "fills_first", "color"]
 
 
 class UserSerializer(serializers.ModelSerializer):
