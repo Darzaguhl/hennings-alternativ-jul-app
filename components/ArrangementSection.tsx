@@ -5,13 +5,8 @@ import { useAuth } from "../app/AuthContext";
 import { theme } from "../constants/theme";
 import { useEvent } from "../utils/EventContext";
 import { clock, dayLabel } from "../utils/format";
-import type { AppEvent, CheckinMode } from "../utils/types";
+import type { AppEvent } from "../utils/types";
 import { Badge, Button, Card, text } from "./ui/kit";
-
-const CHECKIN_MODE_OPTIONS: { value: CheckinMode; label: string }[] = [
-  { value: "event_qr", label: "Felles kode (skanner selv)" },
-  { value: "personal_qr", label: "Personlig QR (ansvarlig skanner)" },
-];
 
 const combineDateAndTime = (current: Date | null, mode: "date" | "time", incoming: Date) => {
   if (mode === "date") {
@@ -37,7 +32,6 @@ export default function ArrangementSection() {
   const [saving, setSaving] = useState(false);
   const [formTitle, setFormTitle] = useState("");
   const [formDescription, setFormDescription] = useState("");
-  const [formCheckinMode, setFormCheckinMode] = useState<CheckinMode>("event_qr");
   const [formDateTime, setFormDateTime] = useState<Date | null>(null);
   const [pickerMode, setPickerMode] = useState<"date" | "time" | null>(null);
   const [showPicker, setShowPicker] = useState(false);
@@ -82,12 +76,10 @@ export default function ArrangementSection() {
       if (editingExisting && event) {
         setFormTitle(event.title);
         setFormDescription(event.description ?? "");
-        setFormCheckinMode(event.checkin_mode ?? "event_qr");
         setFormDateTime(event.date ? new Date(event.date) : null);
       } else {
         setFormTitle("");
         setFormDescription("");
-        setFormCheckinMode("event_qr");
         setFormDateTime(null);
       }
       setShowFormModal(true);
@@ -112,7 +104,6 @@ export default function ArrangementSection() {
     const payload: Record<string, unknown> = {
       title,
       description: formDescription.trim(),
-      checkin_mode: formCheckinMode,
     };
     if (formDateTime) payload.date = formDateTime.toISOString();
 
@@ -139,7 +130,7 @@ export default function ArrangementSection() {
       Alert.alert("Feil", err?.message ?? "Kunne ikke lagre arrangementet.");
       setSaving(false);
     }
-  }, [apiFetch, event, formMode, formTitle, formDescription, formCheckinMode, formDateTime, closeFormModal, reload]);
+  }, [apiFetch, event, formMode, formTitle, formDescription, formDateTime, closeFormModal, reload]);
 
   const handleDelete = useCallback(() => {
     if (!event) return;
@@ -263,21 +254,6 @@ export default function ArrangementSection() {
                     </View>
                   </View>
                 )}
-              </View>
-
-              <Text style={styles.modalSectionHeading}>Innsjekk</Text>
-              <View style={styles.chipWrap}>
-                {CHECKIN_MODE_OPTIONS.map((option) => (
-                  <TouchableOpacity
-                    key={option.value}
-                    style={[styles.chip, formCheckinMode === option.value && styles.chipSelected]}
-                    onPress={() => setFormCheckinMode(option.value)}
-                  >
-                    <Text style={[styles.chipText, formCheckinMode === option.value && styles.chipTextSelected]}>
-                      {option.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
               </View>
 
               <Text style={styles.modalSectionHeading}>Beskrivelse</Text>

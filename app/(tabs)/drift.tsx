@@ -15,8 +15,6 @@ export default function DriftScreen() {
         <CheckinSection
           mode="staff"
           eventId={event.id}
-          eventCode={event.code}
-          checkinMode={event.checkin_mode ?? "event_qr"}
         />
       )}
       {event && (isStaff || isLeader) && <PoolSection eventId={event.id} leaderOnly={!isStaff} />}

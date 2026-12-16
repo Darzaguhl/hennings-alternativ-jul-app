@@ -16,7 +16,6 @@ from .models import (
     Membership,
     OppgaveSlot,
     PasswordSetupToken,
-    QRCode,
     Shift,
     ShiftConflict,
     ShiftSignup,
@@ -281,7 +280,6 @@ class RequestPasswordSetupSerializer(serializers.Serializer):
 
 class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
-    code = serializers.CharField(read_only=True)
     viewer_role = serializers.SerializerMethodField()
     signups_open = serializers.BooleanField(read_only=True)
 
@@ -292,13 +290,12 @@ class EventSerializer(serializers.ModelSerializer):
             "title",
             "description",
             "date",
-            "code",
             "is_active",
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
-            "checkin_mode",
             "station_checkin",
+            "checkin_code_rotates",
             "rating_visibility",
             "max_oppgaver_per_vakt",
             "max_consecutive_shifts",
@@ -433,15 +430,6 @@ class PublicEventSerializer(serializers.ModelSerializer):
             "x1_core_last",
         ]
         read_only_fields = fields
-
-
-class QRCodeSerializer(serializers.ModelSerializer):
-    owner_username = serializers.CharField(source="user.username", read_only=True)
-
-    class Meta:
-        model = QRCode
-        fields = ["id", "data", "created_at", "updated_at", "user", "owner_username"]
-        read_only_fields = ["user", "data", "created_at", "updated_at", "owner_username"]
 
 
 class ShiftSerializer(serializers.ModelSerializer):

@@ -133,18 +133,11 @@ class Event(models.Model):
     account must not take the event down with it, hence SET_NULL rather
     than CASCADE."""
 
-    CHECKIN_MODE_PERSONAL_QR = "personal_qr"
-    CHECKIN_MODE_EVENT_QR = "event_qr"
     RATING_VISIBILITY_OWN = "own"
     RATING_VISIBILITY_TEAM = "team"
     RATING_VISIBILITY_CHOICES = (
         (RATING_VISIBILITY_OWN, "Own — a leader sees only the ratings they gave themselves"),
         (RATING_VISIBILITY_TEAM, "Team — a leader also sees other leaders' ratings of people on their vakter"),
-    )
-
-    CHECKIN_MODE_CHOICES = (
-        (CHECKIN_MODE_PERSONAL_QR, "Personal QR — an admin scans each volunteer's own badge"),
-        (CHECKIN_MODE_EVENT_QR, "Event QR — volunteers scan one shared code themselves"),
     )
 
     title = models.CharField(max_length=100)
@@ -165,10 +158,13 @@ class Event(models.Model):
         blank=True,
         help_text="Volunteer registration is closed after this time. Blank = no upper bound.",
     )
-    checkin_mode = models.CharField(
-        max_length=20,
-        choices=CHECKIN_MODE_CHOICES,
-        default=CHECKIN_MODE_EVENT_QR,
+    checkin_code_rotates = models.BooleanField(
+        default=True,
+        help_text="On: the code shown at the door changes every half minute, so a photo of it stops working. "
+        "Off: one fixed code that can be printed and hung up; it works until someone makes a new one.",
+    )
+    checkin_code_version = models.PositiveIntegerField(
+        default=1, help_text="Bumped to make a new code and end every old one at once."
     )
     station_checkin = models.BooleanField(
         default=False,
@@ -390,23 +386,10 @@ class PasswordSetupToken(models.Model):
 
 
 def generate_qr_payload() -> str:
-    """Return a stable, unique token to embed in a user's QR code."""
+    """Only kept because migration 0007 names it. Personal QR codes are gone: volunteers scan the
+    event's rotating code instead (see checkin_code.py)."""
 
     return uuid.uuid4().hex
-
-
-class QRCode(models.Model):
-    user = models.OneToOneField(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="qr_code",
-    )
-    data = models.CharField(max_length=64, unique=True, default=generate_qr_payload, editable=False)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    def __str__(self) -> str:
-        return self.data
 
 
 class Shift(models.Model):

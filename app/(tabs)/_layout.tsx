@@ -33,7 +33,6 @@ function TabBar() {
     >
       <Tabs.Screen name="events/index" options={{ title: "I dag", tabBarIcon: icon("today-outline", "today") }} />
       <Tabs.Screen name="vakter" options={{ title: "Vakter", tabBarIcon: icon("calendar-outline", "calendar") }} />
-      <Tabs.Screen name="qrcode" options={{ title: "Min QR", tabBarIcon: icon("qr-code-outline", "qr-code") }} />
       {/* Only those who need them get the last two. */}
       <Tabs.Screen
         name="team"

@@ -9,7 +9,7 @@ from .crm_views import (
 from .social_views import social_identities, social_identity_detail, social_login, social_providers
 from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTokenObtainPairView, EventViewSet, InventoryCategoryViewSet,
                     InventoryItemViewSet, OppgaveSlotViewSet,
-                    QRCodeViewSet, RegisterView, ShiftConflictViewSet,
+                    RegisterView, ShiftConflictViewSet,
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
@@ -33,7 +33,6 @@ router.register(r'donor-contacts', DonorContactViewSet, basename='donor-contact'
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'guest-counts', GuestCountViewSet, basename='guest-count')
-router.register(r'qrcodes', QRCodeViewSet)
 
 urlpatterns = [
     # Public registration

@@ -94,9 +94,7 @@ export default function TodayScreen() {
           <CheckinSection
             mode="self"
             eventId={event.id}
-            eventCode={event.code}
-            checkinMode={event.checkin_mode ?? "event_qr"}
-            checkedInAt={schedule.checked_in_at}
+                checkedInAt={schedule.checked_in_at}
             vakt={schedule.current_shift?.title}
             onResolved={load}
           />
