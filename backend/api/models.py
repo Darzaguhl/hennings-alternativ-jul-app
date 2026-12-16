@@ -583,6 +583,33 @@ class PushDevice(models.Model):
         return f"{self.user} ({self.platform or 'phone'})"
 
 
+class DoorScreen(models.Model):
+    """A screen at the entrance (a tablet on the wall) that shows the check-in code. It is never
+    signed in as a person: it holds a secret link that can only fetch this event's door code, it
+    expires, and staff can cut it off. Only a hash of the token is kept."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="door_screens")
+    token_hash = models.CharField(max_length=64, unique=True)
+    label = models.CharField(max_length=60, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"Skjerm {self.label or self.pk} ({self.event})"
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()
+
+
 class HelpRequest(models.Model):
     """«Hent hjelp»: an oppgave leader says their oppgave needs more people now.
     Other leaders or an admin answer by sending someone across (a HelpMove). It
