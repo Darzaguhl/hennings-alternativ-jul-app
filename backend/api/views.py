@@ -15,7 +15,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .checkin import choose_vakt, running_or_today
-from .placement import attended, board, overview
+from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
@@ -1423,6 +1423,68 @@ class ShiftViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
         return Response(board(shift, request.user, runs_the_door=runs_the_door))
 
+    @staticmethod
+    def _on_vakt(shift):
+        """Everyone who signed up for, is placed on or turned up to this vakt."""
+        known = set(ShiftSignup.objects.filter(shift=shift).values_list("user_id", flat=True))
+        known |= set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
+        arrivals = EventCheckIn.objects.filter(Q(shift=shift) | Q(shift=None, event=shift.event, date=shift.date))
+        return known | set(arrivals.values_list("user_id", flat=True))
+
+    @action(detail=True, methods=["get"], url_path="suggest")
+    def suggest(self, request, pk=None):
+        """A proposed placement of everyone still unplaced. Saves nothing."""
+        shift = self.get_object()
+        if not shift.event.is_checkin_staff(request.user):
+            return Response({"detail": "Only admins and check-in staff can ask for a suggestion."}, status=403)
+        return Response(suggest(shift))
+
+    @action(detail=True, methods=["post"], url_path="apply-suggestion")
+    def apply_suggestion(self, request, pk=None):
+        """POST {placements: [{user_id, slot}]}: place everyone in the list. Only
+        people still unplaced, and only where there is room: if the board has
+        changed since the suggestion was made, nothing is placed."""
+        shift = self.get_object()
+        if not shift.event.is_checkin_staff(request.user):
+            return Response({"detail": "Only admins and check-in staff can place people."}, status=403)
+        rows = request.data.get("placements")
+        valid = isinstance(rows, list) and rows and all(
+            isinstance(r, dict) and isinstance(r.get("user_id"), int) and isinstance(r.get("slot"), int) for r in rows
+        )
+        if not valid:
+            return Response({"detail": "placements må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
+        user_ids = [r["user_id"] for r in rows]
+        if len(set(user_ids)) != len(user_ids):
+            return Response({"detail": "Samme person er med flere ganger."}, status=status.HTTP_400_BAD_REQUEST)
+        changed = Response(
+            {"detail": "Planen har endret seg siden forslaget. Be om et nytt forslag."}, status=status.HTTP_409_CONFLICT
+        )
+
+        with transaction.atomic():
+            Shift.objects.select_for_update().get(pk=shift.pk)
+            slots = {s.pk: s for s in OppgaveSlot.objects.filter(shift=shift).select_related("skill")}
+            if not set(user_ids) <= self._on_vakt(shift) or any(
+                r["slot"] not in slots or slots[r["slot"]].skill.is_flexible for r in rows
+            ):
+                return changed
+            if Assignment.objects.filter(shift=shift, user_id__in=user_ids).exists():
+                return changed
+            added = {}
+            for r in rows:
+                added[r["slot"]] = added.get(r["slot"], 0) + 1
+            for slot_id, count in added.items():
+                slot = slots[slot_id]
+                if slot.capacity is not None and slot.assignments.count() + count > slot.capacity:
+                    return changed
+            for r in rows:
+                Assignment.objects.create(oppgave_slot=slots[r["slot"]], user_id=r["user_id"], confirmed_by=request.user)
+            for checkin in EventCheckIn.objects.filter(
+                event=shift.event, date=shift.date, shift=None, user_id__in=user_ids
+            ):
+                checkin.shift = shift
+                checkin.save()
+        return Response({"placed": len(rows)})
+
     @action(detail=True, methods=["post"], url_path="place")
     def place(self, request, pk=None):
         """POST {user_ids: [...], slot: id | null}: put people on an oppgave of
@@ -1450,11 +1512,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
                 return Response({"detail": "Velg en bestemt oppgave."}, status=status.HTTP_400_BAD_REQUEST)
 
         # Only people who belong to this vakt.
-        known = set(ShiftSignup.objects.filter(shift=shift).values_list("user_id", flat=True))
-        known |= set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
-        arrivals = EventCheckIn.objects.filter(Q(shift=shift) | Q(shift=None, event=shift.event, date=shift.date))
-        known |= set(arrivals.values_list("user_id", flat=True))
-        if not set(user_ids) <= known:
+        if not set(user_ids) <= self._on_vakt(shift):
             return Response({"detail": "Noen av dem hører ikke til denne vakten."}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
