@@ -14,6 +14,11 @@ class Skill(models.Model):
     has created for that (shift, skill) pair."""
 
     name = models.CharField(max_length=100, unique=True)
+    fills_first = models.BooleanField(
+        default=False,
+        help_text="Planning fills this oppgave before the others, and may place people on it who didn't ask for it "
+        "(Helse, Sikkerhet and the kitchen).",
+    )
     is_flexible = models.BooleanField(
         default=False,
         help_text="\"Hva som helst\": the volunteer will help with anything. They wait in the pool at "

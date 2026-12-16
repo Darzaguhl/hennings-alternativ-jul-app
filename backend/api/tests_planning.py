@@ -182,3 +182,102 @@ class OverviewTests(PlanningBase):
         self.assertEqual(self.overview(self.leader).status_code, 200)
         self.assertEqual(self.overview(self.door).status_code, 200)
         self.assertEqual(self.overview(self.stranger).status_code, 403)
+
+
+class SuggestTests(PlanningBase):
+    def suggestion(self, who=None):
+        self.client.force_authenticate(user=who or self.admin)
+        return self.client.get(f"/api/shifts/{self.shift.id}/suggest/")
+
+    def apply(self, placements, who=None):
+        self.client.force_authenticate(user=who or self.admin)
+        return self.client.post(
+            f"/api/shifts/{self.shift.id}/apply-suggestion/",
+            {"placements": [{"user_id": u.id, "slot": s.id} for u, s in placements]}, format="json",
+        )
+
+    def mapping(self, data):
+        return {p["name"]: p["slot_name"] for p in data["placements"]}
+
+    def flexible(self, user):
+        slot = make_slot(self.shift, skill_name="Hva som helst")
+        slot.skill.is_flexible = True
+        slot.skill.save()
+        ShiftSignup.objects.create(oppgave_slot=slot, user=user)
+
+    def test_fills_the_minimum_then_follows_wishes(self):
+        data = self.suggestion().data
+        # The kitchen needs one: Kari, who signed up for it. Ola wanted hosting.
+        self.assertEqual(self.mapping(data), {"Kari": "Kjøkken", "Ola": "Vertskap"})
+        self.assertEqual((data["left"], data["short"]), ([], []))
+        self.assertEqual(Assignment.objects.count(), 0)
+
+    def test_fills_first_oppgaver_take_people_who_did_not_ask(self):
+        security = make_slot(self.shift, skill_name="Sikkerhet", min_count=1)
+        security.skill.fills_first = True
+        security.skill.save()
+        data = self.suggestion().data
+        # Nobody asked for security. Someone is placed there anyway, and it is
+        # the person Vertskap could spare, not the one the kitchen needs.
+        by_why = {p["slot_name"]: p["why"] for p in data["placements"]}
+        self.assertEqual(by_why["Sikkerhet"], "ikke ønsket")
+        self.assertEqual(data["short"], [])
+
+    def test_an_oppgave_that_fills_first_prefers_those_who_do_not_mind(self):
+        security = make_slot(self.shift, skill_name="Sikkerhet", min_count=1)
+        security.skill.fills_first = True
+        security.skill.save()
+        anyone = self.person("anyone")
+        self.flexible(anyone)
+        data = self.suggestion().data
+        self.assertEqual(self.mapping(data)["Anyone"], "Sikkerhet")
+        self.assertEqual(next(p for p in data["placements"] if p["name"] == "Anyone")["why"], "hva som helst")
+
+    def test_an_ordinary_oppgave_is_not_filled_with_unwilling_people(self):
+        nurse = make_slot(self.shift, skill_name="Helse", min_count=2)
+        data = self.suggestion().data
+        self.assertNotIn("Helse", self.mapping(data).values())
+        self.assertEqual(data["short"], [{"slot": nurse.pk, "name": "Helse", "missing": 2}])
+
+    def test_experience_decides_between_equals(self):
+        old = make_event(title="Jul 2024", created_by=self.admin, is_active=False)
+        shift = old.shifts.create(
+            title="Gammel", date=self.later - datetime.timedelta(days=730),
+            start_time=datetime.time(8), end_time=datetime.time(9), created_by=self.admin,
+        )
+        Assignment.objects.create(oppgave_slot=make_slot(shift, skill_name="Kjøkken"), user=self.ola, confirmed_by=self.admin)
+        ShiftSignup.objects.create(oppgave_slot=self.kitchen, user=self.ola)
+        # Kari and Ola both signed up for the kitchen, with room for one: Ola has done it.
+        self.assertEqual(self.mapping(self.suggestion().data)["Ola"], "Kjøkken")
+
+    def test_full_oppgaver_leave_people_unplaced(self):
+        self.hosting.capacity = 1
+        self.hosting.save()
+        ShiftSignup.objects.create(oppgave_slot=self.hosting, user=self.stranger)
+        data = self.suggestion().data
+        self.assertEqual(sum(1 for p in data["placements"] if p["slot_name"] == "Vertskap"), 1)
+        self.assertEqual(len(data["left"]), 1)
+
+    def test_people_already_placed_are_left_alone(self):
+        self.place(self.admin, [self.ola], self.kitchen)
+        data = self.suggestion().data
+        self.assertEqual(self.mapping(data), {"Kari": "Vertskap"})
+
+    def test_only_staff_may_ask_or_accept(self):
+        for who in (self.leader, self.stranger, self.kari):
+            self.assertEqual(self.suggestion(who).status_code, 403)
+            self.assertEqual(self.apply([(self.kari, self.hosting)], who).status_code, 403)
+        self.assertEqual(self.suggestion(self.door).status_code, 200)
+
+    def test_accepting_places_everyone_at_once(self):
+        self.assertEqual(self.apply([(self.kari, self.kitchen), (self.ola, self.hosting)], self.door).status_code, 200)
+        self.assertEqual((self.where(self.kari), self.where(self.ola)), (self.kitchen, self.hosting))
+
+    def test_a_changed_board_refuses_the_whole_suggestion(self):
+        self.place(self.admin, [self.ola], self.hosting)
+        response = self.apply([(self.kari, self.kitchen), (self.ola, self.kitchen)])
+        self.assertEqual(response.status_code, 409)
+        self.assertIsNone(self.where(self.kari))
+        full = self.apply([(self.kari, self.kitchen), (self.stranger, self.kitchen)])
+        self.assertEqual(full.status_code, 409)
+        self.assertEqual(Assignment.objects.count(), 1)

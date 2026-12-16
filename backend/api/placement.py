@@ -4,6 +4,8 @@ A placement is an Assignment. It can now exist before anyone has arrived, so
 "placed" no longer means "was there": attendance is the check-in.
 """
 
+from collections import Counter
+
 from django.db.models import Exists, OuterRef, Q
 
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
@@ -145,3 +147,139 @@ def overview(event):
         }
         for shift_id in event.shifts.values_list("pk", flat=True)
     ]
+
+
+# How well a person fits an oppgave. The order is what matters.
+SIGNED_UP, WISHED, ANYTHING = 100, 60, 40
+
+
+def suggest(shift):
+    """A proposed placement of everyone on the vakt who is still unplaced.
+    Nothing is saved: the planner looks at it, then accepts or moves people.
+
+    1. Oppgaver marked "fills first" (Helse, Sikkerhet, the kitchen) are filled
+       to their minimum, even with people who didn't ask for them.
+    2. The other oppgaver are filled to their minimum from those who fit.
+    3. Everyone else goes where they asked to, or spread out if they said "hva
+       som helst". Whoever has no place left stays unplaced.
+
+    "Fits" means they signed up for that oppgave on this vakt, have it among
+    their wishes, or said anything goes. Having done it in an earlier year
+    counts for more within each of those."""
+
+    slots = [s for s in shift.oppgave_slots.select_related("skill") if not s.skill.is_flexible]
+    placed = Counter(Assignment.objects.filter(shift=shift).values_list("oppgave_slot_id", flat=True))
+    already = set(Assignment.objects.filter(shift=shift).values_list("user_id", flat=True))
+
+    people = {}
+
+    def person(user):
+        return people.setdefault(
+            user.pk, {"user": user, "signed": set(), "flexible": False, "wishes": {s.pk for s in user.skills.all()}}
+        )
+
+    for signup in ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill"):
+        row = person(signup.user)
+        if signup.oppgave_slot.skill.is_flexible:
+            row["flexible"] = True
+        else:
+            row["signed"].add(signup.oppgave_slot_id)
+    # Someone who turned up with no vakt and no signup can be used anywhere.
+    for checkin in EventCheckIn.objects.filter(shift=shift).select_related("user"):
+        row = person(checkin.user)
+        if not row["signed"]:
+            row["flexible"] = True
+    unplaced = {uid: row for uid, row in people.items() if uid not in already}
+
+    skill_of = {s.pk: s.skill_id for s in slots}
+    wish_slots = {
+        uid: {s.pk for s in slots if s.skill_id in row["wishes"]} for uid, row in unplaced.items()
+    }
+    done_before = Counter(
+        attended(Assignment.objects.filter(user_id__in=list(unplaced)).exclude(event=shift.event)).values_list(
+            "user_id", "oppgave_slot__skill_id"
+        )
+    )
+
+    def fit(uid, slot):
+        row = unplaced[uid]
+        experience = min(done_before[(uid, slot.skill_id)], 3) * 10
+        if slot.pk in row["signed"]:
+            return SIGNED_UP + experience, "meldt på"
+        if slot.pk in wish_slots[uid]:
+            return WISHED + experience, "ønsket"
+        if row["flexible"]:
+            return ANYTHING + experience, "hva som helst"
+        if experience:
+            return experience, "har gjort det før"
+        return 0, "ikke ønsket"
+
+    def options(uid):
+        return sum(1 for s in slots if fit(uid, s)[0] >= ANYTHING)
+
+    def room(slot):
+        return None if slot.capacity is None else slot.capacity - placed[slot.pk]
+
+    def need(slot):
+        return max((slot.min_count or 0) - placed[slot.pk], 0)
+
+    chosen = {}
+
+    def put(uid, slot, why):
+        chosen[uid] = (slot, why)
+        placed[slot.pk] += 1
+
+    def fill(slot, *, anyone):
+        wanted = need(slot)
+        free = [uid for uid in unplaced if uid not in chosen]
+        free.sort(key=lambda uid: (-fit(uid, slot)[0], options(uid), uid))
+        for uid in free:
+            if wanted <= 0 or room(slot) == 0:
+                break
+            score, why = fit(uid, slot)
+            if score == 0 and not anyone:
+                break
+            put(uid, slot, why)
+            wanted -= 1
+
+    first = sorted((s for s in slots if s.skill.fills_first), key=lambda s: -need(s))
+    rest = sorted((s for s in slots if not s.skill.fills_first), key=lambda s: -need(s))
+    for slot in first:
+        fill(slot, anyone=True)
+    for slot in rest:
+        fill(slot, anyone=False)
+
+    def crowding(slot):
+        return placed[slot.pk] / (slot.capacity or slot.min_count or 10)
+
+    for uid in sorted((u for u in unplaced if u not in chosen), key=lambda u: (options(u), u)):
+        fits = [(fit(uid, s), s) for s in slots if room(s) != 0]
+        fits = [(f, s) for f, s in fits if f[0] >= ANYTHING]
+        if not fits:
+            continue
+        best = max(f[0] for f, _ in fits)
+        # Among equally good places, the emptiest one.
+        slot = min((s for f, s in fits if f[0] == best), key=lambda s: (crowding(s), s.pk))
+        put(uid, slot, fit(uid, slot)[1])
+
+    name = lambda u: _name(u) or "Uten navn"  # noqa: E731
+    return {
+        "placements": [
+            {"user": uid, "name": name(unplaced[uid]["user"]), "slot": slot.pk, "slot_name": slot.skill.name, "why": why}
+            for uid, (slot, why) in sorted(chosen.items(), key=lambda kv: (kv[1][0].skill.name.lower(), name(unplaced[kv[0]]["user"]).lower()))
+        ],
+        "left": [
+            {
+                "user": uid,
+                "name": name(row["user"]),
+                "wishes": sorted(s.skill.name for s in slots if s.pk in row["signed"] or s.skill_id in row["wishes"]),
+            }
+            for uid, row in sorted(unplaced.items(), key=lambda kv: name(kv[1]["user"]).lower())
+            if uid not in chosen
+        ],
+        "short": [
+            {"slot": s.pk, "name": s.skill.name, "missing": need(s)}
+            for s in sorted(slots, key=lambda s: s.skill.name.lower())
+            if need(s) > 0
+        ],
+    }
