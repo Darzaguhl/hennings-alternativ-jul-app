@@ -281,3 +281,18 @@ class SuggestTests(PlanningBase):
         full = self.apply([(self.kari, self.kitchen), (self.stranger, self.kitchen)])
         self.assertEqual(full.status_code, 409)
         self.assertEqual(Assignment.objects.count(), 1)
+
+
+class TagColourTests(PlanningBase):
+    def test_the_board_carries_each_oppgaves_name_tag_colour(self):
+        self.hosting.skill.color = "hvit"
+        self.hosting.skill.save()
+        slots = {s["name"]: s["color"] for s in self.board(self.admin).data["slots"]}
+        self.assertEqual(slots, {"Kjøkken": "", "Vertskap": "hvit"})
+
+    def test_only_the_listed_colours_are_accepted(self):
+        self.client.force_authenticate(user=self.admin)
+        url = f"/api/skills/{self.hosting.skill_id}/"
+        self.assertEqual(self.client.patch(url, {"color": "gul"}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(url, {"color": "neon"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(url, {"color": ""}, format="json").status_code, 200)

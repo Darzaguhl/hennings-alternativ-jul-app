@@ -105,6 +105,7 @@ def board(shift, viewer, *, runs_the_door):
             {
                 "id": s.pk,
                 "name": s.skill.name,
+                "color": s.skill.color,
                 "min": s.min_count,
                 "max": s.capacity,
                 "placed": placed.get(s.pk, 0),

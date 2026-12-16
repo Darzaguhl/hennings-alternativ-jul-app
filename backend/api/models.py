@@ -14,6 +14,14 @@ class Skill(models.Model):
     has created for that (shift, skill) pair."""
 
     name = models.CharField(max_length=100, unique=True)
+    # The colour of the name tag for this oppgave. Vertskap is white, and white
+    # can be used for anything.
+    TAG_COLOURS = [
+        ("hvit", "Hvit"), ("gul", "Gul"), ("oransje", "Oransje"), ("rød", "Rød"), ("rosa", "Rosa"),
+        ("lilla", "Lilla"), ("blå", "Blå"), ("turkis", "Turkis"), ("grønn", "Grønn"), ("brun", "Brun"),
+        ("grå", "Grå"), ("svart", "Svart"),
+    ]
+    color = models.CharField(max_length=20, blank=True, choices=TAG_COLOURS, help_text="Name tag colour.")
     fills_first = models.BooleanField(
         default=False,
         help_text="Planning fills this oppgave before the others, and may place people on it who didn't ask for it "
