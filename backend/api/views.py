@@ -17,6 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
+from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
 from .push import valid_token
 from .staffing import NO_NEEDS, standing_by_shift
@@ -566,6 +567,9 @@ class UserViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         if self.action in ("list", "retrieve", "profile") and not sees_everyone(self.request):
             return queryset.filter(pk__in=visible_ids(self.request))
+        if self.action == "list":
+            # Erased people are only an anonymous trace of what happened, not part of the roster.
+            queryset = queryset.filter(deleted_at__isnull=True)
         return queryset
 
     def perform_update(self, serializer):
@@ -577,6 +581,31 @@ class UserViewSet(viewsets.ModelViewSet):
         if instance != self.request.user and not _is_any_event_admin(self.request.user):
             raise PermissionDenied("You can only delete your own account.")
         instance.delete()
+
+    @action(detail=False, methods=["post"], url_path="me/delete")
+    def delete_me(self, request):
+        """«Slett konto»: POST {confirm: "SLETT"} erases the signed-in person's details (see
+        api/erasure.py). What happened -- attendance, placements -- stays, anonymously."""
+        if request.data.get("confirm") != "SLETT":
+            return Response({"detail": "Skriv SLETT for å bekrefte."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            erase_user(request.user)
+        except ErasureError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path="erase")
+    def erase(self, request, pk=None):
+        """An admin erases a person's details, e.g. after a request by e-mail (GDPR). Same as
+        «Slett konto» but for someone else; it can't be undone."""
+        if not _is_any_event_admin(request.user):
+            raise PermissionDenied("Only an admin can erase a volunteer.")
+        person = get_object_or_404(User, pk=pk)
+        try:
+            erase_user(person)
+        except ErasureError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["get"], url_path="profile")
     def profile(self, request, pk=None):
