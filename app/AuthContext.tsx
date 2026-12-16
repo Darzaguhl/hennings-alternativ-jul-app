@@ -2,12 +2,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
+import { registerForPush } from "../utils/push";
 import React, {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -250,7 +252,23 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     [persistTokens, fetchCurrentUser]
   );
 
+  // The push token this phone registered for the signed-in person, so it can be taken back on logout.
+  const pushToken = useRef<string | null>(null);
+
   const logout = useCallback(async () => {
+    // Best effort: a phone that is logged out shouldn't get this person's notifications.
+    if (pushToken.current && token) {
+      try {
+        await fetch(`${API_BASE_URL}/api/push-token/`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ token: pushToken.current }),
+        });
+      } catch {
+        // Offline: the backend drops a token the phone stops answering to.
+      }
+      pushToken.current = null;
+    }
     try {
       await clearTokens();
       setCurrentUser(null);
@@ -259,7 +277,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       await clearTokens();
       setCurrentUser(null);
     }
-  }, [clearTokens]);
+  }, [clearTokens, token]);
 
   const apiFetch = useCallback(
     async (input: FetchArgs[0], init?: FetchArgs[1]) => {
@@ -329,6 +347,26 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   );
 
   const refreshCurrentUser = useCallback(() => fetchCurrentUser(), [fetchCurrentUser]);
+
+  // Once someone is signed in, register this phone for push notifications (once per person).
+  const registeredFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (!currentUser || !token || registeredFor.current === currentUser.id) return;
+    registeredFor.current = currentUser.id;
+    registerForPush().then(async (expoToken) => {
+      if (!expoToken) return;
+      pushToken.current = expoToken;
+      try {
+        await apiFetch("/api/push-token/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: expoToken, platform: Platform.OS }),
+        });
+      } catch (error) {
+        console.warn("Could not register the push token", error);
+      }
+    });
+  }, [currentUser, token, apiFetch]);
 
   const value = useMemo(
     () => ({

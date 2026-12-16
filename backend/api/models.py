@@ -38,6 +38,10 @@ class Skill(models.Model):
         "first, may take people who didn't ask for them, and are the last to give people away. A staffing profile "
         "can set a different priority for a busier or quieter vakt.",
     )
+    rank = models.PositiveSmallIntegerField(
+        default=100,
+        help_text="The order within the same priority: 1 is filled first and is the last to give people away.",
+    )
     is_flexible = models.BooleanField(
         default=False,
         help_text="\"Hva som helst\": the volunteer will help with anything. They wait in the pool at "
@@ -418,9 +422,6 @@ class Shift(models.Model):
     start_time = models.TimeField()
     end_time = models.TimeField()
     capacity = models.PositiveIntegerField(null=True, blank=True, help_text="Maximum volunteers. Blank = no limit.")
-    min_capacity = models.PositiveIntegerField(
-        null=True, blank=True, help_text="Minimum volunteers needed. Informational only — used for understaffing alerts/metrics, not enforced at signup."
-    )
     criticality = models.CharField(
         max_length=10,
         choices=CRITICALITY_CHOICES,
@@ -484,10 +485,6 @@ class Shift(models.Model):
     @property
     def is_full(self) -> bool:
         return self.capacity is not None and self.signup_count >= self.capacity
-
-    @property
-    def is_understaffed(self) -> bool:
-        return self.min_capacity is not None and self.assigned_count < self.min_capacity
 
     def is_led_by(self, user) -> bool:
         """Whether the user leads any oppgave on this vakt."""
@@ -581,6 +578,20 @@ class StaffingStandard(models.Model):
 
     def __str__(self) -> str:
         return f"{self.skill} · {self.profile} · {self.minimum}/{self.target}"
+
+
+class PushDevice(models.Model):
+    """A phone that can be sent a push notification: the Expo push token the app
+    registers after login. One person can have several, and a token belongs to
+    one person at a time (the last to register it)."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="push_devices")
+    token = models.CharField(max_length=200, unique=True)
+    platform = models.CharField(max_length=20, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f"{self.user} ({self.platform or 'phone'})"
 
 
 class HelpRequest(models.Model):

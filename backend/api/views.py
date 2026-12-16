@@ -18,6 +18,8 @@ from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from .help import HelpError, send as send_help
+from .push import valid_token
+from .staffing import NO_NEEDS, standing_by_shift
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -34,6 +36,7 @@ from .models import (
     EventCheckIn,
     HelpRequest,
     Invite,
+    PushDevice,
     InventoryCategory,
     InventoryItem,
     Membership,
@@ -114,6 +117,22 @@ def public_event(request):
     if not event:
         return Response({"detail": "No event configured yet."}, status=status.HTTP_404_NOT_FOUND)
     return Response(PublicEventSerializer(event, context={"request": request}).data)
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([permissions.IsAuthenticated])
+def push_token(request):
+    """The app tells us which phone to send this person's notifications to
+    (POST {token, platform}), and takes it back on logout (DELETE {token})."""
+    token = request.data.get("token")
+    if not valid_token(token):
+        return Response({"detail": "Ugyldig push-token."}, status=status.HTTP_400_BAD_REQUEST)
+    if request.method == "DELETE":
+        PushDevice.objects.filter(user=request.user, token=token).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    platform = str(request.data.get("platform") or "")[:20]
+    PushDevice.objects.update_or_create(token=token, defaults={"user": request.user, "platform": platform})
+    return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 @api_view(["GET"])
@@ -779,6 +798,7 @@ class EventViewSet(viewsets.ModelViewSet):
             person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
             person[1].append(signup.oppgave_slot.skill.name)
 
+        minimums = standing_by_shift(event)
         vakter = []
         for shift in shifts:
             people = by_shift.get(shift.pk, {})
@@ -799,7 +819,7 @@ class EventViewSet(viewsets.ModelViewSet):
                     "title": shift.title,
                     "start_time": shift.start_time,
                     "end_time": shift.end_time,
-                    "min_capacity": shift.min_capacity,
+                    "minimum": minimums.get(shift.pk, NO_NEEDS)["minimum"],
                     "expected": len(people),
                     "arrived": len(people) - len(missing),
                     "missing": missing,
@@ -1176,7 +1196,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "profiles": [{"key": key, "label": label} for key, label in Shift.PROFILE_CHOICES],
                 "priorities": [{"key": key, "label": label} for key, label in Skill.PRIORITY_CHOICES],
                 "skills": [
-                    {"id": sk.pk, "name": sk.name, "color": sk.color, "priority": sk.priority}
+                    {"id": sk.pk, "name": sk.name, "color": sk.color, "priority": sk.priority, "rank": sk.rank}
                     for sk in Skill.objects.filter(is_flexible=False)
                 ],
                 "standards": [
@@ -1475,17 +1495,19 @@ class EventViewSet(viewsets.ModelViewSet):
             or (not shift_id and user_id not in {u for u, _ in placed})
         )
 
+        standing = standing_by_shift(event)
         shift_metrics = [
             {
                 "id": shift.id,
                 "title": shift.title,
                 "criticality": shift.criticality,
+                "profile": shift.profile,
                 "capacity": shift.capacity,
-                "min_capacity": shift.min_capacity,
                 "signup_count": shift.signup_count,
                 "assigned_count": shift.assigned_count,
                 "is_full": shift.is_full,
-                "is_understaffed": shift.is_understaffed,
+                # The sum of the oppgaver's minimums, and how the vakt stands against them.
+                **standing.get(shift.id, NO_NEEDS),
             }
             for shift in Shift.objects.filter(event=event, date=target_date)
         ]

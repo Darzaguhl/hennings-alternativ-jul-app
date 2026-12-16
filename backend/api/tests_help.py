@@ -198,3 +198,22 @@ class ClosingTests(HelpBase):
         self.client.force_authenticate(user=self.leader)
         self.assertEqual(self.client.post(f"/api/events/{self.event.id}/help/{ask.id}/close/").status_code, 200)
         self.assertFalse(HelpRequest.objects.get().is_open)
+
+
+class RankTests(HelpBase):
+    def test_within_a_level_the_higher_rank_number_gives_first(self):
+        # Garderobe and Vertskap are both reducible and both have people above their minimum.
+        gardrobe = make_slot(self.shift, skill_name="Garderobe", min_count=1)
+        gardrobe.skill.priority, gardrobe.skill.rank = "reducible", 5
+        gardrobe.skill.save()
+        self.hosting.skill.rank = 6
+        self.hosting.skill.save()
+        for name in ("g1", "g2"):
+            self.arrive(self.person(name), gardrobe)
+        self.ask(self.leader)
+        names = [s["name"] for s in self.live(self.admin)["help"][0]["suggestions"]["stations"]]
+        self.assertEqual(names[:2], ["Vertskap", "Garderobe"])
+        self.hosting.skill.rank = 4
+        self.hosting.skill.save()
+        names = [s["name"] for s in self.live(self.admin)["help"][0]["suggestions"]["stations"]]
+        self.assertEqual(names[:2], ["Garderobe", "Vertskap"])

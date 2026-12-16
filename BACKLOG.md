@@ -140,7 +140,9 @@ Open points:
   nissetog), visible to the signed-up volunteers; a program for the day built
   from them. Team members visible to the signed-up.
 - Oppgaveleder sees only their own signups per vakt, with feedback per group.
-- Push notifications (new oppgave, check-in on oppgave).
+- Push notifications: done for «you were moved by a help request» (see CLAUDE.md,
+  Deploy). Still to do: new oppgave placed, check-in on oppgave, and telling the
+  leaders who could help when someone asks.
 - Avmelding på vakt in the app/website (the API's `withdraw` exists).
 - Lager: expected vs actually-received per delivery, a "kastet" status,
   and a checklist for the people picking things up.

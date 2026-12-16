@@ -74,6 +74,7 @@ def live(shift, viewer, *, runs_the_door):
             "min": need["minimum"],
             "target": need["target"],
             "priority": need["priority"],
+            "rank": need["rank"],
             # How many it is short of its minimum, counting those who are there now.
             "short": 0 if need["minimum"] is None else max(need["minimum"] - on_station, 0),
             "max": slot.capacity,

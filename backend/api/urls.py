@@ -13,7 +13,7 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, request_password_setup, set_password)
+                    public_skills, push_token, request_password_setup, set_password)
 
 router = routers.DefaultRouter()
 router.register(r'users', UserViewSet)
@@ -44,6 +44,9 @@ urlpatterns = [
     # EventViewSet/ShiftViewSet opened up to AllowAny.
     path('public/event/', public_event, name='public-event'),
     path('public/skills/', public_skills, name='public-skills'),
+
+    # The app registers a phone for push notifications.
+    path('push-token/', push_token, name='push-token'),
 
     # Public: admin/staff invite accept flow
     path('invites/accept/', accept_invite, name='accept-invite'),

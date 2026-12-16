@@ -5,7 +5,9 @@ The numbers come from the vakt's profile (Lav, Middels, Høy), set per event and
 oppgave in StaffingStandard. An oppgave slot's own min_count wins over the
 profile's minimum, so a one-off vakt can still be set by hand."""
 
-from .models import Skill, StaffingStandard
+from django.db.models import Count
+
+from .models import OppgaveSlot, Skill, StaffingStandard
 
 # Lower is more important: the order oppgaver are filled in, and the reverse of
 # the order they give people away in.
@@ -18,7 +20,7 @@ def table(event):
 
 
 def needs(slot, standards, shift=None):
-    """{minimum, target, priority} for an oppgave slot. Minimum and target are
+    """{minimum, target, priority, rank} for an oppgave slot. Minimum and target are
     None when nothing says how many are needed."""
     shift = shift or slot.shift
     row = standards.get((shift.profile, slot.skill_id))
@@ -30,7 +32,7 @@ def needs(slot, standards, shift=None):
             target = min(target, slot.capacity)
         target = max(target, minimum or 0)
     priority = (row.priority if row and row.priority else None) or slot.skill.priority
-    return {"minimum": minimum, "target": target, "priority": priority}
+    return {"minimum": minimum, "target": target, "priority": priority, "rank": slot.skill.rank}
 
 
 def status(rows):
@@ -46,3 +48,23 @@ def status(rows):
         if priority == Skill.PRIORITY_CRITICAL:
             critical += missing
     return {"level": "critical" if critical else "short" if short else "ok", "short": short, "short_critical": critical}
+
+
+def standing_by_shift(event):
+    """Per vakt: the sum of its oppgaver's minimums, and how it stands against them
+    counting those placed (see status). A vakt with no oppgaver is not in the result."""
+    standards = table(event)
+    slots = (
+        OppgaveSlot.objects.filter(event=event, skill__is_flexible=False)
+        .select_related("skill", "shift")
+        .annotate(placed=Count("assignments"))
+    )
+    rows = {}
+    for slot in slots:
+        need = needs(slot, standards)
+        rows.setdefault(slot.shift_id, []).append((need["minimum"], slot.placed, need["priority"]))
+    return {sid: {"minimum": sum(m or 0 for m, _, _ in r), **status(r)} for sid, r in rows.items()}
+
+
+# What a vakt without oppgaver stands at.
+NO_NEEDS = {"minimum": 0, **status([])}

@@ -11,7 +11,9 @@ A critical oppgave is never asked to give up people it needs, for a less critica
 from django.db import transaction
 from django.utils import timezone
 
+from . import push
 from .models import Assignment, EventCheckIn, HelpMove, HelpRequest
+from .placement import _name
 from .staffing import RANK
 
 
@@ -34,15 +36,15 @@ def suggestions(request, stations, waiting):
         extra = s["on_station"] - (s["min"] or 0)
         entry = {
             "id": s["id"], "name": s["name"], "color": s["color"], "priority": s["priority"],
-            "present": s["on_station"],
+            "rank": s["rank"], "present": s["on_station"],
         }
         if extra > 0:
             spare.append({**entry, "spare": extra, "below_minimum": False})
         elif RANK[s["priority"]] > rank:
             dipping.append({**entry, "spare": 0, "below_minimum": True})
-    # The least important first, then the one with most to spare.
-    spare.sort(key=lambda e: (-RANK[e["priority"]], -e["spare"], e["name"].lower()))
-    dipping.sort(key=lambda e: (-RANK[e["priority"]], e["name"].lower()))
+    # The least important first (a higher rank number is less important), then the one with most to spare.
+    spare.sort(key=lambda e: (-RANK[e["priority"]], -e["rank"], -e["spare"], e["name"].lower()))
+    dipping.sort(key=lambda e: (-RANK[e["priority"]], -e["rank"], e["name"].lower()))
     return {"waiting": waiting, "stations": spare + dipping}
 
 
@@ -92,4 +94,12 @@ def send(help_request, user_id, by, *, runs_the_door):
         if locked.moves.count() >= locked.needed:
             locked.closed_at = timezone.now()
             locked.save(update_fields=["closed_at"])
+        leaders = [n for n in (_name(u) for u in target.leaders.all()) if n]
+        push.notify(
+            [assignment.user],
+            "Du har fått ny oppgave",
+            f"Du er flyttet til {target.skill.name} på {shift.title}."
+            + (f" Leder: {', '.join(leaders)}." if leaders else ""),
+            {"type": "help_move", "shift": shift.pk, "slot": target.pk},
+        )
         return locked
