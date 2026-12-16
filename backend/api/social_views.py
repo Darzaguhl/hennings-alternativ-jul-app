@@ -32,7 +32,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import SocialIdentity
 from .serializers import MeSerializer
-from .social import SocialAuthError, configured_providers, verify_id_token
+from .social import PROVIDER_ENTRA, SocialAuthError, configured_providers, verify_id_token
 from .throttling import LoginRateThrottle
 
 User = get_user_model()
@@ -168,7 +168,7 @@ def social_identities(request):
         return _error(
             "already_linked", "That account is already connected to another user.", status.HTTP_409_CONFLICT
         )
-    if request.user.social_identities.filter(provider=claims.provider).exists():
+    if claims.provider != PROVIDER_ENTRA and request.user.social_identities.filter(provider=claims.provider).exists():
         return _error(
             "provider_already_linked", "You have already connected an account from that provider.", status.HTTP_409_CONFLICT
         )
@@ -187,14 +187,14 @@ def social_identity_detail(request, provider):
     """Unlink a provider -- refused if it's the only way the user can sign
     in (no password, no other provider), which would lock them out."""
 
-    identity = request.user.social_identities.filter(provider=provider).first()
-    if not identity:
+    identities = request.user.social_identities.filter(provider=provider)
+    if not identities.exists():
         return _error("not_linked", "That provider is not connected.", status.HTTP_404_NOT_FOUND)
-    if not request.user.has_usable_password() and request.user.social_identities.count() <= 1:
+    if not request.user.has_usable_password() and not request.user.social_identities.exclude(provider=provider).exists():
         return _error(
             "last_login_method",
             "This is your only way to sign in. Set a password first.",
             status.HTTP_400_BAD_REQUEST,
         )
-    identity.delete()
+    identities.delete()
     return Response(status=status.HTTP_204_NO_CONTENT)
