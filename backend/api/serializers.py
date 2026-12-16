@@ -490,7 +490,8 @@ class ShiftSerializer(serializers.ModelSerializer):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        return obj.is_led_by(user)
+        # From the prefetched oppgaver and leaders, not a query per vakt.
+        return any(leader.pk == user.pk for slot in obj.oppgave_slots.all() for leader in slot.leaders.all())
 
 
 class ShiftConflictSerializer(serializers.ModelSerializer):
