@@ -46,3 +46,13 @@ class DoorScreenRateThrottle(AnonRateThrottle):
     tablets can share one venue address, so this only stops scripted noise."""
 
     scope = "door_screen"
+
+
+class FeedbackRateThrottle(UserRateThrottle):
+    """A volunteer sending feedback: a few a day is plenty, and each one may cost an AI call. Reading the
+    queue is not limited."""
+
+    scope = "feedback"
+
+    def allow_request(self, request, view):
+        return True if request.method != "POST" else super().allow_request(request, view)

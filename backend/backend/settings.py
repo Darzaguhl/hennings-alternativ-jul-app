@@ -78,6 +78,7 @@ REST_FRAMEWORK = {
         "password_setup_confirm": "20/hour",
         "inventory_identify": "30/hour",
         "door_screen": "600/hour",
+        "feedback": "20/day",
     },
 }
 
@@ -291,3 +292,9 @@ PUSH_ENABLED = os.environ.get("PUSH_ENABLED", "") == "1"
 # is used only while running the tests, never anywhere else.
 if "test" in sys.argv:
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
+# The AI layer (api/ai): which AI an event uses is set in the dashboard; the keys are only ever here.
+# Claude (Anthropic's SDK) reads ANTHROPIC_API_KEY. An OpenAI-compatible service (OpenAI, Mistral, Azure,
+# a model on your own server) reads AI_OPENAI_COMPATIBLE_API_KEY, which a server of your own may not need.
+ANTHROPIC_API_KEY = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+AI_OPENAI_COMPATIBLE_API_KEY = (os.environ.get("AI_OPENAI_COMPATIBLE_API_KEY") or "").strip()

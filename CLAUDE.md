@@ -187,6 +187,25 @@ backend/
   `os.environ.get(key) or default` treats blank the same as unset. Follow
   this pattern for any new optional secret/URL setting.
 
+- **Anything that asks an AI goes through `backend/api/ai/`, never a direct
+  SDK call from a view.** A *task* (`ai/tasks.py`) is: a pydantic schema for the
+  answer, a system prompt, `user(context)` building the text sent, `clean()`
+  checking the answer against what the caller knows, and `data_sent`, a plain list
+  of what leaves the server (the dashboard shows it). Register it in `TASKS`, call
+  `run_task(event, "name", context)`; it raises `AIError` if the AI is off, has no
+  key, refuses or fails, and the caller must carry on without a suggestion. The
+  provider (Claude through the official `anthropic` SDK, or any OpenAI-compatible
+  endpoint over plain HTTPS) and model are per-event settings, chosen in the
+  dashboard (Arrangement → AI); **keys only in env vars** (`ANTHROPIC_API_KEY`,
+  `AI_OPENAI_COMPATIBLE_API_KEY`), never in the database. Rules every task follows:
+  send no names, e-mail or phone; treat the volunteer's text as data inside tags
+  (the prompt says so); the AI only suggests and never changes anything; runs are
+  logged (`AIRun`: task, provider, model, tokens, outcome) without the text. A new
+  provider is one file in `ai/providers/` plus its entry in `PROVIDERS`. The base
+  address of an OpenAI-compatible provider is checked (https, public address only)
+  because the server makes the request. Used so far by volunteer feedback
+  (`api/feedback.py`, `PlacementFeedback`, the queue in Planlegging).
+
 ## Deploy
 
 Backend and app are deployed separately (not covered by anything in this

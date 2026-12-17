@@ -2,6 +2,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import CheckinSection from "../../../components/CheckinSection";
+import PlacementFeedback from "../../../components/PlacementFeedback";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
 import { theme } from "../../../constants/theme";
 import { useEvent } from "../../../utils/EventContext";
@@ -144,6 +145,7 @@ export default function TodayScreen() {
                   <Text style={text.muted}>
                     {p.shift_title} · {dayLabel(p.date)} · {timeRange(p.start_time, p.end_time)}
                   </Text>
+                  <PlacementFeedback eventId={event.id} shift={p.shift} />
                 </View>
               ))}
             </Card>

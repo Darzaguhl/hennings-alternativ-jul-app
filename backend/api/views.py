@@ -1,4 +1,5 @@
 import datetime
+import time
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -18,6 +19,11 @@ from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, publishing
+from . import feedback as feedback_module
+from .ai import AIError, run_task
+from .ai.providers import PROVIDERS as AI_PROVIDERS
+from .ai.providers.openai_compatible import check_base_url
+from .ai.tasks import TASKS as AI_TASKS
 from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
@@ -41,6 +47,7 @@ from .models import (
     HelpRequest,
     Invite,
     PublishedPlacement,
+    PlacementFeedback,
     PushDevice,
     InventoryCategory,
     InventoryItem,
@@ -83,6 +90,7 @@ from .serializers import (
 )
 from .throttling import (
     DoorScreenRateThrottle,
+    FeedbackRateThrottle,
     InventoryIdentifyRateThrottle,
     LoginRateThrottle,
     PasswordSetupConfirmRateThrottle,
@@ -1269,6 +1277,125 @@ class EventViewSet(viewsets.ModelViewSet):
             ask.closed_at = timezone.now()
             ask.save(update_fields=["closed_at"])
         return Response({"open": False})
+
+    @action(detail=True, methods=["get", "post"], url_path="feedback", throttle_classes=[FeedbackRateThrottle])
+    def feedback(self, request, pk=None):
+        """GET: the feedback queue, for the people running the planning (an oppgave leader sees what is about
+        their own oppgaver). `?status=open` (the default) or `all`. POST {shift, message}: a volunteer comments
+        on a vakt they have been told their placement on. If the event has an AI set up it sorts the comment
+        in the background; a person reads every one."""
+        event = self.get_object()
+        if request.method == "POST":
+            message = str(request.data.get("message") or "").strip()
+            if not 1 <= len(message) <= 1000:
+                return Response({"detail": "Skriv en tilbakemelding på inntil 1000 tegn."}, status=status.HTTP_400_BAD_REQUEST)
+            placement = PublishedPlacement.objects.filter(
+                event=event, user=request.user, shift_id=request.data.get("shift"), oppgave_slot__isnull=False
+            ).first()
+            if placement is None:
+                return Response(
+                    {"detail": "Du har ingen publisert plassering på denne vakten."}, status=status.HTTP_400_BAD_REQUEST
+                )
+            created = PlacementFeedback.objects.create(
+                event=event, user=request.user, shift=placement.shift, oppgave_slot=placement.oppgave_slot, message=message
+            )
+            feedback_module.start_sorting(created)
+            return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can read this."}, status=status.HTTP_403_FORBIDDEN)
+        queryset = feedback_module.visible_to(event, request.user)
+        if request.query_params.get("status", "open") != "all":
+            queryset = queryset.filter(status=PlacementFeedback.STATUS_NEW)
+        items = [feedback_module.as_dict(f) for f in queryset.distinct()]
+        # Urgent ones first, then the oldest.
+        items.sort(key=lambda i: (i["ai"]["urgency"] != "haster", i["created_at"]))
+        return Response({"items": items, "open": feedback_module.visible_to(event, request.user).filter(status="new").distinct().count()})
+
+    @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/handle")
+    def handle_feedback(self, request, pk=None, feedback_id=None):
+        """POST {status: handled | dismissed | new, note}: mark a piece of feedback as dealt with. Whoever may read
+        it may do this."""
+        event = self.get_object()
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can do this."}, status=status.HTTP_403_FORBIDDEN)
+        item = get_object_or_404(feedback_module.visible_to(event, request.user).distinct(), pk=feedback_id)
+        new_status = request.data.get("status")
+        if new_status not in (PlacementFeedback.STATUS_NEW, PlacementFeedback.STATUS_HANDLED, PlacementFeedback.STATUS_DISMISSED):
+            return Response({"detail": "Ugyldig status."}, status=status.HTTP_400_BAD_REQUEST)
+        feedback_module.handle(item, request.user, new_status, request.data.get("note"))
+        return Response(feedback_module.as_dict(item))
+
+    @action(detail=True, methods=["get", "put"], url_path="ai")
+    def ai_settings(self, request, pk=None):
+        """Which AI the event uses, for the features that use one (see api/ai). Admins only. PUT {provider,
+        model, base_url}. The keys are never here: they are in the server's environment, and this only says
+        whether they are there."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can see this."}, status=status.HTTP_403_FORBIDDEN)
+        if request.method == "PUT":
+            provider = request.data.get("provider", event.ai_provider)
+            if provider != "off" and provider not in AI_PROVIDERS:
+                return Response({"detail": "Ukjent AI-leverandør."}, status=status.HTTP_400_BAD_REQUEST)
+            model = str(request.data.get("model", event.ai_model) or "").strip()[:100]
+            base_url = str(request.data.get("base_url", event.ai_base_url) or "").strip()[:200]
+            if provider != "off" and AI_PROVIDERS[provider].needs_base_url:
+                if base_url:
+                    try:
+                        check_base_url(base_url)
+                    except AIError as err:
+                        return Response({"detail": err.message}, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                base_url = ""
+            event.ai_provider, event.ai_model, event.ai_base_url = provider, model, base_url
+            event.save(update_fields=["ai_provider", "ai_model", "ai_base_url"])
+        since = timezone.now() - datetime.timedelta(days=30)
+        usage = {}
+        for row in event.ai_runs.filter(created_at__gte=since).values("task", "ok").annotate(
+            n=Count("id"), tin=Sum("input_tokens"), tout=Sum("output_tokens")
+        ):
+            entry = usage.setdefault(row["task"], {"runs": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0})
+            entry["runs"] += row["n"]
+            entry["failed"] += 0 if row["ok"] else row["n"]
+            entry["input_tokens"] += row["tin"] or 0
+            entry["output_tokens"] += row["tout"] or 0
+        return Response(
+            {
+                "provider": event.ai_provider,
+                "model": event.ai_model,
+                "base_url": event.ai_base_url,
+                "providers": [
+                    {
+                        "key": p.key,
+                        "label": p.label,
+                        "default_model": p.default_model,
+                        "needs_base_url": p.needs_base_url,
+                        "configured": p.configured(),
+                        "api_key_variable": p.api_key_variable,
+                    }
+                    for p in AI_PROVIDERS.values()
+                ],
+                "tasks": [
+                    {"name": t.name, "title": t.title, "description": t.description, "data_sent": t.data_sent}
+                    for t in AI_TASKS.values()
+                    if t.name != "ping"
+                ],
+                "usage_30_days": usage,
+            }
+        )
+
+    @action(detail=True, methods=["post"], url_path="ai/test")
+    def ai_test(self, request, pk=None):
+        """Try the chosen AI with a fixed harmless text (nothing from the system is sent)."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can do this."}, status=status.HTTP_403_FORBIDDEN)
+        started = time.monotonic()
+        try:
+            result = run_task(event, "ping", {})
+        except AIError as err:
+            return Response({"ok": False, "code": err.code, "message": err.message})
+        return Response({"ok": True, "model": result.model, "ms": int((time.monotonic() - started) * 1000)})
 
     @action(detail=True, methods=["get"], url_path="placements/unpublished")
     def unpublished_placements(self, request, pk=None):
