@@ -17,7 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
-from . import door_screen
+from . import door_screen, publishing
 from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
@@ -40,6 +40,7 @@ from .models import (
     EventCheckIn,
     HelpRequest,
     Invite,
+    PublishedPlacement,
     PushDevice,
     InventoryCategory,
     InventoryItem,
@@ -966,6 +967,25 @@ class EventViewSet(viewsets.ModelViewSet):
                     if a.shift_id in arrived_on
                 ],
                 "station_checkin": event.station_checkin,
+                # What they were told when the plan was published, for vakter still to come that they
+                # haven't checked in to. Not the live plan, which is a draft until it is published.
+                "planned": [
+                    {
+                        "shift": p.shift_id,
+                        "shift_title": p.shift.title,
+                        "date": p.shift.date,
+                        "start_time": p.shift.start_time,
+                        "end_time": p.shift.end_time,
+                        "skill_name": p.oppgave_slot.skill.name,
+                        "color": p.oppgave_slot.skill.color,
+                    }
+                    for p in PublishedPlacement.objects.filter(
+                        event=event, user=request.user, shift__date__gte=today, oppgave_slot__isnull=False
+                    )
+                    .exclude(shift_id__in=arrived_on)
+                    .select_related("shift", "oppgave_slot__skill")
+                    .order_by("shift__date", "shift__start_time")
+                ],
             }
         )
 
@@ -1249,6 +1269,47 @@ class EventViewSet(viewsets.ModelViewSet):
             ask.closed_at = timezone.now()
             ask.save(update_fields=["closed_at"])
         return Response({"open": False})
+
+    @action(detail=True, methods=["get"], url_path="placements/unpublished")
+    def unpublished_placements(self, request, pk=None):
+        """What «Publiser» would tell people now: how many new, changed and removed placements there are
+        since the plan was last published, and how many people that is. Numbers only. For the people who
+        run the planning (admins and the door staff), not leaders."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can see this."}, status=status.HTTP_403_FORBIDDEN)
+        new, changed, removed = publishing.diff(event)
+        people = {c.user_id for c in new + changed + removed}
+        last = event.placement_publications.first()
+        return Response(
+            {
+                "new": len(new),
+                "changed": len(changed),
+                "removed": len(removed),
+                "people": len(people),
+                "last_published_at": last.published_at if last else None,
+            }
+        )
+
+    @action(detail=True, methods=["post"], url_path="placements/publish")
+    def publish_placements(self, request, pk=None):
+        """«Publiser»: tell every volunteer whose placement is new, changed or removed since last time, by
+        e-mail (and a notification for those with the app). Only the differences are sent."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can publish."}, status=status.HTTP_403_FORBIDDEN)
+        publication = publishing.publish(event, request.user)
+        if publication is None:
+            return Response({"detail": "Ingen endringer å publisere."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "new": publication.new_count,
+                "changed": publication.changed_count,
+                "removed": publication.removed_count,
+                "people": publication.recipients,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
     @action(detail=True, methods=["get", "put"], url_path="staffing")
     def staffing(self, request, pk=None):

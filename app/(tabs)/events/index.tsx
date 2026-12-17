@@ -134,6 +134,21 @@ export default function TodayScreen() {
             </Card>
           )}
 
+          {(schedule.planned ?? []).length > 0 && (
+            <Card style={styles.highlight}>
+              <Text style={text.label}>DIN PLASSERING</Text>
+              <Text style={text.muted}>Slik er du satt opp. Du hører hvem som leder når du sjekker inn.</Text>
+              {(schedule.planned ?? []).map((p) => (
+                <View key={p.shift} style={styles.row}>
+                  <Text style={text.heading}>{p.skill_name}</Text>
+                  <Text style={text.muted}>
+                    {p.shift_title} · {dayLabel(p.date)} · {timeRange(p.start_time, p.end_time)}
+                  </Text>
+                </View>
+              ))}
+            </Card>
+          )}
+
           {next ? (
             <Card>
               <Text style={text.label}>NESTE VAKT</Text>
