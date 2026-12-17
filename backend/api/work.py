@@ -113,7 +113,9 @@ def due(package):
     if package.due_time is None:
         return window(last)[1]
     moment = datetime.datetime.combine(last.date, package.due_time)
-    if package.due_time < last.start_time:  # a vakt that runs past midnight
+    # Only a vakt that runs past midnight has an «after midnight» half: 01:00 on an 18:00-02:00 vakt is the next
+    # day. On an ordinary vakt a time before it starts is simply earlier that same day (done before it opens).
+    if last.end_time <= last.start_time and package.due_time < last.start_time:
         moment += datetime.timedelta(days=1)
     return timezone.make_aware(moment, timezone.get_current_timezone())
 
@@ -158,3 +160,65 @@ def copy_from(event, source: Event):
             new.tasks.create(title=task.title, instructions=task.instructions, position=task.position)
         copied += 1
     return copied, skipped
+
+
+def _loaded(queryset):
+    return queryset.select_related("skill", "owner").prefetch_related("shifts__oppgave_slots__leaders", "tasks")
+
+
+def summary(event, user, today):
+    """What Oversikt needs about arbeidspakker, for the packages this person may read: how many are late, how many
+    upcoming ones nobody answers for (staff's concern, so only counted for staff), and per vakt how many packages
+    run over it and how many of those are not done."""
+    packages = list(_loaded(WorkPackage.objects.filter(pk__in=visible_to(event, user).values("pk"))))
+    late = unanswered = 0
+    by_shift = {}
+    for package in packages:
+        _, _, status = progress(package)
+        shifts = ordered_shifts(package)
+        if is_late(package, status):
+            late += 1
+        if status != "done" and shifts and shifts[-1].date >= today and unowned(package) and staff(user, event):
+            unanswered += 1
+        for shift in shifts:
+            row = by_shift.setdefault(shift.pk, {"open": 0, "total": 0})
+            row["total"] += 1
+            row["open"] += 0 if status == "done" else 1
+    return {"late": late, "unowned": unanswered, "by_shift": by_shift}
+
+
+def for_volunteer(event, placements):
+    """The arbeidspakker a volunteer is part of through the placements they were told: per vakt, the packages that
+    run over it and are for their oppgave (or for the whole vakt), with their tasks and instructions and what is
+    done. Nothing about who owns or leads them. `placements` are the dicts from publishing.told()."""
+    shift_ids = {p["shift"] for p in placements}
+    if not shift_ids:
+        return {}
+    packages = list(_loaded(WorkPackage.objects.filter(event=event, shifts__in=shift_ids).distinct()))
+    packages.sort(key=lambda package: (package.area.lower(), package.position, package.pk))
+    out = {}
+    for placement in placements:
+        mine = []
+        for package in packages:
+            shifts = ordered_shifts(package)
+            if placement["shift"] not in {shift.pk for shift in shifts}:
+                continue
+            if package.skill_id is not None and package.skill_id != placement["skill"]:
+                continue
+            done, total, _ = progress(package)
+            mine.append(
+                {
+                    "id": package.pk,
+                    "title": package.title,
+                    "area": package.area,
+                    "description": package.description,
+                    "due_time": package.due_time,
+                    "vakter": [shift.title for shift in shifts],
+                    "whole_vakt": package.skill_id is None,
+                    "tasks": [{"title": t.title, "instructions": t.instructions, "done": t.done_at is not None} for t in package.tasks.all()],
+                    "done_count": done,
+                    "task_count": total,
+                }
+            )
+        out[placement["shift"]] = mine
+    return out

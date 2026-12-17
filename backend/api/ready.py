@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from . import publishing
 from .ai.providers import PROVIDERS
-from .models import Assignment, Membership, StaffingStandard
+from .models import Assignment, Membership, StaffingStandard, WorkPackage
 from .placement import overview
 from .staffing import table
 from .todo import leaderless_by_shift, upcoming_slots
@@ -53,6 +53,7 @@ def build(event):
     add("published", OK if placements and not unpublished else TODO, True, people=unpublished, any_placed=placements)
     add("email", OK if settings.RESEND_API_KEY and not test_sender else TODO, True, has_key=bool(settings.RESEND_API_KEY), test_sender=test_sender)
     add("signup", OK if event.signups_open else INFO, False)
+    add("work", OK if WorkPackage.objects.filter(event=event).exists() else INFO, False)
     add(
         "coordinator",
         OK if Membership.objects.filter(event=event, role=Membership.ROLE_CHECKIN_STAFF).exists() else INFO,

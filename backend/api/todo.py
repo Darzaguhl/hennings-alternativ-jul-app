@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from . import feedback as feedback_module
 from . import publishing
+from . import work
 from .models import Assignment, HelpRequest, OppgaveSlot, PlacementFeedback
 from .placement import overview
 from .staffing import needs, table
@@ -77,6 +78,7 @@ def build(event, user):
         minimum[slot.shift_id] = minimum.get(slot.shift_id, 0) + (need["minimum"] or 0)
         target[slot.shift_id] = target.get(slot.shift_id, 0) + (need["target"] or 0)
     leaderless = leaderless_by_shift(slots, standards)
+    packages = work.summary(event, user, today)
 
     vakter = []
     for shift in sorted(shifts.values(), key=lambda s: (s.date, s.start_time)):
@@ -99,6 +101,8 @@ def build(event, user):
                 "unpublished": row.get("unpublished", 0) if staff else 0,
                 "no_leader": leaderless.get(shift.pk, 0) if staff else 0,
                 "open_help": help_by_shift.get(shift.pk, 0),
+                "work_open": packages["by_shift"].get(shift.pk, {}).get("open", 0),
+                "work_total": packages["by_shift"].get(shift.pk, {}).get("total", 0),
             }
         )
 
@@ -112,6 +116,7 @@ def build(event, user):
     add("help", sum(v["open_help"] for v in vakter), URGENT, first_with("open_help"))
     critical = [v for v in vakter if v["level"] == "critical"]
     add("short_critical", len(critical), URGENT, critical[0]["id"] if critical else None)
+    add("work_late", packages["late"], URGENT)
     mine = feedback_module.visible_to(event, user).filter(status=PlacementFeedback.STATUS_NEW).distinct()
     add("feedback", mine.count(), URGENT if mine.filter(ai_urgency="haster").exists() else NORMAL)
     if staff:
@@ -121,6 +126,7 @@ def build(event, user):
         new, changed, removed = publishing.diff(event)
         add("unpublished", len({c.user_id for c in new + changed + removed}), NORMAL, first_with("unpublished"))
         add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
+        add("work_unowned", packages["unowned"], NORMAL)
 
     items.sort(key=lambda item: item["severity"] != URGENT)  # urgent first, otherwise as listed
     return {"items": items, "vakter": vakter, "scope": "all" if staff else "own"}

@@ -189,6 +189,25 @@ class State(WorkBase):
         coming = self.package(title="Senere", tasks=["a"])
         self.assertFalse(self.api(self.admin).get(f"/api/work-packages/{coming.pk}/").data["late"])
 
+    def test_a_deadline_before_an_ordinary_vakt_starts_is_that_same_day(self):
+        # «Ferdig innen 12:00» on a 13:00-18:00 vakt: done before it opens, not «after midnight».
+        yesterday = self.vakt("Vakt 2", self.today - datetime.timedelta(days=1))
+        yesterday.start_time, yesterday.end_time = datetime.time(13), datetime.time(18)
+        yesterday.save()
+        package = self.package(shifts=[yesterday], due_time="12:00", tasks=["a"])
+        due = self.api(self.admin).get(f"/api/work-packages/{package.pk}/").data["due_at"]
+        self.assertEqual((due.date(), due.hour), (yesterday.date, 12))
+        self.assertTrue(self.api(self.admin).get(f"/api/work-packages/{package.pk}/").data["late"])
+
+    def test_a_deadline_after_midnight_on_a_vakt_that_runs_past_midnight_is_the_next_day(self):
+        night = self.vakt("Nattvakt", self.later)
+        night.start_time, night.end_time = datetime.time(18), datetime.time(2)
+        night.save()
+        package = self.package(shifts=[night], due_time="01:00", tasks=["a"])
+        due = self.api(self.admin).get(f"/api/work-packages/{package.pk}/").data["due_at"]
+        self.assertEqual((due.date(), due.hour), (self.later + datetime.timedelta(days=1), 1))
+        self.assertFalse(self.api(self.admin).get(f"/api/work-packages/{package.pk}/").data["late"])
+
     def test_a_package_spanning_a_coming_vakt_is_not_late_even_if_its_first_vakt_is_over(self):
         past = self.vakt("Vakt 1", self.today - datetime.timedelta(days=3))
         package = self.package(shifts=[past, self.shift], tasks=["a"])
