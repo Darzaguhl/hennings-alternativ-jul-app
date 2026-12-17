@@ -1,0 +1,52 @@
+"""Which vakt someone is checking in to. Attendance is per vakt."""
+
+import datetime
+
+from django.utils import timezone
+
+from .models import Assignment, EventCheckIn, ShiftSignup
+
+# Check-in opens this long before a vakt starts (as the signup page says).
+EARLY = datetime.timedelta(minutes=45)
+
+
+def window(shift):
+    """When a vakt can be checked in to: from EARLY before it starts until it
+    ends. A night vakt ends the next day."""
+    start = timezone.make_aware(datetime.datetime.combine(shift.date, shift.start_time))
+    end = timezone.make_aware(datetime.datetime.combine(shift.date, shift.end_time))
+    if end <= start:
+        end += datetime.timedelta(days=1)
+    return start - EARLY, end
+
+
+def running_or_today(event, now=None):
+    """Today's vakter, and yesterday's night vakt if it is still going."""
+    now = now or timezone.localtime()
+    today = now.date()
+    shifts = event.shifts.filter(date__in=[today - datetime.timedelta(days=1), today]).order_by("date", "start_time")
+    return [s for s in shifts if s.date == today or window(s)[1] > now]
+
+
+def choose_vakt(event, user, now=None):
+    """The vakt a check-in is for when nobody says: among the person's own
+    vakter (any vakt for someone who walks in), one that is open and not yet
+    checked in to, else the open one, else the next, else the last."""
+    now = now or timezone.localtime()
+    shifts = running_or_today(event, now)
+    if not shifts:
+        return None
+    mine = set()
+    for model in (ShiftSignup, Assignment):
+        mine.update(model.objects.filter(user=user, shift__in=shifts).values_list("shift_id", flat=True))
+    pool = [s for s in shifts if s.pk in mine] or shifts
+    done = set(EventCheckIn.objects.filter(user=user, shift__in=pool).values_list("shift_id", flat=True))
+    is_open = [s for s in pool if window(s)[0] <= now < window(s)[1]]
+    for group in (
+        [s for s in is_open if s.pk not in done],
+        is_open,
+        [s for s in pool if window(s)[0] > now],
+    ):
+        if group:
+            return group[0]
+    return pool[-1]
