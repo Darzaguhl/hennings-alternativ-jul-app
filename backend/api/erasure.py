@@ -22,6 +22,7 @@ from .models import (
     Invite,
     Membership,
     PasswordSetupToken,
+    PlacementFeedback,
     PublishedPlacement,
     PushDevice,
     Rating,
@@ -59,6 +60,7 @@ def erase_user(user):
         SocialIdentity.objects.filter(user=user).delete()
         PushDevice.objects.filter(user=user).delete()
         PublishedPlacement.objects.filter(user=user).delete()
+        PlacementFeedback.objects.filter(user=user).delete()
         PasswordSetupToken.objects.filter(user=user).delete()
         Membership.objects.filter(user=user).delete()  # check-in staff access
         X1Signup.objects.filter(user=user).delete()

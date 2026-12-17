@@ -166,6 +166,16 @@ class Event(models.Model):
     checkin_code_version = models.PositiveIntegerField(
         default=1, help_text="Bumped to make a new code and end every old one at once."
     )
+    AI_PROVIDER_CHOICES = (("off", "Av"), ("anthropic", "Claude (Anthropic)"), ("openai_compatible", "OpenAI-kompatibel"))
+    ai_provider = models.CharField(
+        max_length=20,
+        choices=AI_PROVIDER_CHOICES,
+        default="off",
+        help_text="Which AI does the work for features that use one (see api/ai). The keys are in the server's "
+        "environment, never in the database.",
+    )
+    ai_model = models.CharField(max_length=100, blank=True, help_text="Blank = the provider's default model.")
+    ai_base_url = models.CharField(max_length=200, blank=True, help_text="For an OpenAI-compatible provider: https://…/v1")
     station_checkin = models.BooleanField(
         default=False,
         help_text="Off: someone who has checked in at the door and been placed counts as at their station. "
@@ -642,6 +652,57 @@ class PlacementPublication(models.Model):
 
     class Meta:
         ordering = ["-published_at"]
+
+
+class AIRun(models.Model):
+    """One call to an AI: which task, which provider and model, how long, how many tokens, whether it
+    worked. Not what was sent or answered: that stays out of the log."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="ai_runs")
+    task = models.CharField(max_length=40)
+    provider = models.CharField(max_length=20)
+    model = models.CharField(max_length=100, blank=True)
+    ok = models.BooleanField()
+    error_code = models.CharField(max_length=30, blank=True)
+    duration_ms = models.PositiveIntegerField(default=0)
+    input_tokens = models.PositiveIntegerField(null=True, blank=True)
+    output_tokens = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class PlacementFeedback(models.Model):
+    """A volunteer's comment on where they have been placed («Tilbakemelding» in the app). The planners read
+    it in Planlegging. If the event has an AI set up, it sorts the comment (category, urgency, summary, a
+    suggestion) to help them; it never acts on it. Deleted when the person is erased."""
+
+    STATUS_NEW, STATUS_HANDLED, STATUS_DISMISSED = "new", "handled", "dismissed"
+    STATUS_CHOICES = ((STATUS_NEW, "Ny"), (STATUS_HANDLED, "Ferdig"), (STATUS_DISMISSED, "Avvist"))
+    AI_PENDING, AI_DONE, AI_FAILED, AI_OFF = "pending", "done", "failed", "off"
+    AI_CHOICES = ((AI_PENDING, "Venter"), (AI_DONE, "Sortert"), (AI_FAILED, "Feilet"), (AI_OFF, "Ikke sortert"))
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="placement_feedback")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="placement_feedback")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="placement_feedback")
+    oppgave_slot = models.ForeignKey(OppgaveSlot, on_delete=models.SET_NULL, null=True, blank=True, related_name="placement_feedback")
+    message = models.TextField(max_length=1000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_NEW)
+    handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    handled_at = models.DateTimeField(null=True, blank=True)
+    handled_note = models.CharField(max_length=300, blank=True)
+    ai_status = models.CharField(max_length=10, choices=AI_CHOICES, default=AI_PENDING)
+    ai_category = models.CharField(max_length=20, blank=True)
+    ai_urgency = models.CharField(max_length=10, blank=True)
+    ai_summary = models.CharField(max_length=300, blank=True)
+    ai_suggestion = models.CharField(max_length=300, blank=True)
+    ai_wished_oppgave = models.CharField(max_length=100, blank=True)
+    ai_model = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
 
 
 class HelpRequest(models.Model):
