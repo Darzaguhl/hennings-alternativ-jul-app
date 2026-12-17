@@ -139,6 +139,12 @@ def publish(event, by):
             m["link"] = plan_link.issue(event, m["user"]) if m["to"] else None
             push.notify([m["user"]], "Oppdatering i planen din", m["push_body"], {"type": "placement"})
         transaction.on_commit(lambda: threading.Thread(target=_send, args=(publication.pk, messages), daemon=True).start())
+    if event.is_rehearsal:
+        # Nothing is sent from an øvelse, so show what each made-up person would have got, with their «Min plan» link.
+        publication.practice_links = [
+            {"name": f"{m['user'].first_name} {m['user'].last_name}".strip(), "link": m.get("link"), "lines": m["lines"]}
+            for m in messages
+        ]
     return publication
 
 

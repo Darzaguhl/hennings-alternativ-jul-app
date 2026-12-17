@@ -5,6 +5,8 @@ import urllib.request
 
 from django.conf import settings
 
+from .rehearsal import is_invented
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,6 +24,8 @@ def send_invite_email(invite) -> bool:
 
     accept_url = f"{settings.ADMIN_DASHBOARD_URL}/accept-invite?token={invite.token}"
 
+    if is_invented(invite.email):
+        return True  # an øvelse: made-up addresses are never written to
     if not settings.RESEND_API_KEY:
         logger.info("RESEND_API_KEY not set; skipping invite email. Link: %s", accept_url)
         return True
@@ -78,6 +82,8 @@ def send_password_setup_email(setup_token) -> bool:
 
     set_password_url = f"{settings.WEBSITE_URL}/set-password.html?token={setup_token.token}"
 
+    if is_invented(setup_token.user.email):
+        return True  # an øvelse
     if not settings.RESEND_API_KEY:
         logger.info("RESEND_API_KEY not set; skipping password setup email. Link: %s", set_password_url)
         return True
@@ -121,6 +127,8 @@ def send_placement_emails(messages) -> int:
 
     import html
 
+    # An øvelse has made-up addresses: they are never written to, and never counted as sent.
+    messages = [m for m in messages if not is_invented(m.get("to"))]
     if not messages:
         return 0
     if not settings.RESEND_API_KEY:

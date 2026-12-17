@@ -166,6 +166,11 @@ class Event(models.Model):
     checkin_code_version = models.PositiveIntegerField(
         default=1, help_text="Bumped to make a new code and end every old one at once."
     )
+    is_rehearsal = models.BooleanField(
+        default=False,
+        help_text="An øvelse: a practice event with invented volunteers (api/rehearsal.py). It can never be the active "
+        "event, nothing is e-mailed or pushed from it, and it can be thrown away and started again.",
+    )
     AI_PROVIDER_CHOICES = (("off", "Av"), ("anthropic", "Claude (Anthropic)"), ("openai_compatible", "OpenAI-kompatibel"))
     ai_provider = models.CharField(
         max_length=20,

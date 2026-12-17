@@ -291,6 +291,7 @@ class EventSerializer(serializers.ModelSerializer):
             "description",
             "date",
             "is_active",
+            "is_rehearsal",
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
@@ -310,7 +311,7 @@ class EventSerializer(serializers.ModelSerializer):
         # is_active is read-only here on purpose -- it's exclusive (only one
         # event active at a time), so it only changes via the dedicated
         # activate/deactivate actions, which handle deactivating the rest.
-        read_only_fields = ["created_by", "is_active"]
+        read_only_fields = ["created_by", "is_active", "is_rehearsal"]
         extra_kwargs = {
             "max_oppgaver_per_vakt": {"min_value": 1},
             "max_consecutive_shifts": {"min_value": 1},

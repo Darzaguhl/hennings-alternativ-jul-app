@@ -19,6 +19,7 @@ from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
+from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import ready as ready_module
 from . import work as work_module
@@ -665,6 +666,9 @@ class UserViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             # Erased people are only an anonymous trace of what happened, not part of the roster.
             queryset = queryset.filter(deleted_at__isnull=True)
+            # The invented people of an øvelse only show when it is the one being looked at.
+            if self.request.query_params.get("rehearsal") != "1":
+                queryset = queryset.exclude(email__iendswith="@" + rehearsal_module.DOMAIN)
         return queryset
 
     def perform_update(self, serializer):
@@ -763,6 +767,9 @@ class EventViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if not instance.is_owner(self.request.user):
             raise PermissionDenied("Only an owner can delete this event.")
+        if instance.is_rehearsal:
+            rehearsal_module.remove(instance)  # also the invented people
+            return
         instance.delete()
 
     def perform_update(self, serializer):
@@ -778,11 +785,41 @@ class EventViewSet(viewsets.ModelViewSet):
         event = self.get_object()
         if not event.is_owner(request.user):
             raise PermissionDenied("Only an owner can activate an event.")
+        if event.is_rehearsal:
+            return Response(
+                {"detail": "En øvelse kan ikke gjøres aktiv: nettsiden og appen skal aldri vise den."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         with transaction.atomic():
             Event.objects.exclude(pk=event.pk).filter(is_active=True).update(is_active=False)
             event.is_active = True
             event.save(update_fields=["is_active"])
         return Response(EventSerializer(event, context={"request": request}).data)
+
+    @action(detail=False, methods=["post"], url_path="rehearsal")
+    def start_rehearsal(self, request):
+        """«Start en øvelse»: a practice event with invented volunteers around now (see rehearsal.py). One at a time.
+        Any admin may start one; the people who run the real event get the same roles in it."""
+        if not (request.user.is_staff or _is_any_event_admin(request.user)):
+            raise PermissionDenied("Only an admin can start an øvelse.")
+        current = rehearsal_module.existing()
+        if current:
+            return Response(
+                {"detail": "Det finnes allerede en øvelse.", "id": current.pk}, status=status.HTTP_409_CONFLICT
+            )
+        event = rehearsal_module.build(request.user)
+        return Response(EventSerializer(event, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path="rehearsal/restart")
+    def restart_rehearsal(self, request, pk=None):
+        """«Start på nytt»: throw the øvelse away and make a fresh one around the time it is now."""
+        event = self.get_object()
+        if not event.is_rehearsal:
+            return Response({"detail": "Dette er ikke en øvelse."}, status=status.HTTP_400_BAD_REQUEST)
+        if not event.is_owner(request.user):
+            raise PermissionDenied("Only an owner can start the øvelse over.")
+        fresh = rehearsal_module.start_over(event, request.user)
+        return Response(EventSerializer(fresh, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="deactivate")
     def deactivate(self, request, pk=None):
@@ -1449,6 +1486,10 @@ class EventViewSet(viewsets.ModelViewSet):
         source = get_object_or_404(Event, pk=request.data.get("from_event") or 0)
         if source.pk == event.pk:
             return Response({"detail": "Velg et annet arrangement."}, status=status.HTTP_400_BAD_REQUEST)
+        if source.is_rehearsal and not event.is_rehearsal:
+            return Response(
+                {"detail": "En øvelse kan ikke brukes som mal for et ekte arrangement."}, status=status.HTTP_400_BAD_REQUEST
+            )
         copied, skipped = work_module.copy_from(event, source)
         return Response({"copied": copied, "skipped": skipped})
 
@@ -1497,6 +1538,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "changed": publication.changed_count,
                 "removed": publication.removed_count,
                 "people": publication.recipients,
+                **({"practice_links": publication.practice_links} if event.is_rehearsal else {}),
             },
             status=status.HTTP_201_CREATED,
         )
