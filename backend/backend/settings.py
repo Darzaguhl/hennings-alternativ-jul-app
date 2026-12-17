@@ -79,6 +79,7 @@ REST_FRAMEWORK = {
         "inventory_identify": "30/hour",
         "door_screen": "600/hour",
         "feedback": "20/day",
+        "plan": "240/hour",
     },
 }
 

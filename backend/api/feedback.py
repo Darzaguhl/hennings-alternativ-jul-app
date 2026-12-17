@@ -5,6 +5,7 @@ read it in Planlegging. If the event has an AI chosen (api/ai), it sorts each co
 and fills in a category, urgency, summary and a suggestion. It never changes a placement or answers the
 volunteer: a person reads every one."""
 
+import datetime
 import logging
 import threading
 
@@ -12,7 +13,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from .ai import AIError, run_task
-from .models import OppgaveSlot, PlacementFeedback
+from .models import OppgaveSlot, PlacementFeedback, PublishedPlacement
 
 log = logging.getLogger(__name__)
 
@@ -93,3 +94,29 @@ def handle(feedback, by, status, note):
     else:
         feedback.handled_by, feedback.handled_at = by, timezone.now()
     feedback.save()
+
+
+MAX_PER_DAY = 20
+
+
+def over_the_daily_limit(event, user):
+    since = timezone.now() - datetime.timedelta(days=1)
+    return PlacementFeedback.objects.filter(event=event, user=user, created_at__gte=since).count() >= MAX_PER_DAY
+
+
+def submit(event, user, shift_id, message):
+    """A volunteer's feedback on a placement they were told (from the app or from «Min plan»). Returns
+    (feedback, None), or (None, a message to show them). Sorting starts in the background."""
+    message = str(message or "").strip()
+    if not 1 <= len(message) <= 1000:
+        return None, "Skriv en tilbakemelding på inntil 1000 tegn."
+    placement = PublishedPlacement.objects.filter(
+        event=event, user=user, shift_id=shift_id, oppgave_slot__isnull=False
+    ).first()
+    if placement is None:
+        return None, "Du har ingen publisert plassering på denne vakten."
+    created = PlacementFeedback.objects.create(
+        event=event, user=user, shift=placement.shift, oppgave_slot=placement.oppgave_slot, message=message
+    )
+    start_sorting(created)
+    return created, None

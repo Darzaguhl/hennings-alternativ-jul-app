@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from . import push
+from . import plan_link, push
 from .email import send_placement_emails
 from .models import Assignment, PlacementPublication, PublishedPlacement
 
@@ -136,6 +136,7 @@ def publish(event, by):
             recipients=len(messages),
         )
         for m in messages:
+            m["link"] = plan_link.issue(event, m["user"]) if m["to"] else None
             push.notify([m["user"]], "Oppdatering i planen din", m["push_body"], {"type": "placement"})
         transaction.on_commit(lambda: threading.Thread(target=_send, args=(publication.pk, messages), daemon=True).start())
     return publication
@@ -144,10 +145,36 @@ def publish(event, by):
 def _send(publication_id, messages):
     try:
         sent = send_placement_emails(
-            [{"to": m["to"], "first_name": m["first_name"], "lines": m["lines"], "kinds": m["kinds"]} for m in messages if m["to"]]
+            [
+                {"to": m["to"], "first_name": m["first_name"], "lines": m["lines"], "kinds": m["kinds"], "link": m.get("link")}
+                for m in messages
+                if m["to"]
+            ]
         )
         PlacementPublication.objects.filter(pk=publication_id).update(emailed=sent)
     except Exception:  # noqa: BLE001 -- never let a send problem break the publish that caused it
         log.warning("Could not send the placement e-mails", exc_info=True)
     finally:
         close_old_connections()
+
+
+def told(event, user, *, exclude_shifts=()):
+    """What this person has been told: their published placements on vakter still to come, soonest first.
+    Not the live plan (a draft until it is published), and without who leads, which they hear on check-in."""
+    return [
+        {
+            "shift": p.shift_id,
+            "shift_title": p.shift.title,
+            "date": p.shift.date,
+            "start_time": p.shift.start_time,
+            "end_time": p.shift.end_time,
+            "skill_name": p.oppgave_slot.skill.name,
+            "color": p.oppgave_slot.skill.color,
+        }
+        for p in PublishedPlacement.objects.filter(
+            event=event, user=user, shift__date__gte=timezone.localdate(), oppgave_slot__isnull=False
+        )
+        .exclude(shift_id__in=exclude_shifts)
+        .select_related("shift", "oppgave_slot__skill")
+        .order_by("shift__date", "shift__start_time")
+    ]

@@ -18,7 +18,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
-from . import door_screen, publishing
+from . import door_screen, plan_link, publishing
 from . import feedback as feedback_module
 from . import ready as ready_module
 from . import todo as todo_module
@@ -93,6 +93,7 @@ from .serializers import (
 from .throttling import (
     DoorScreenRateThrottle,
     FeedbackRateThrottle,
+    PlanLinkRateThrottle,
     InventoryIdentifyRateThrottle,
     LoginRateThrottle,
     PasswordSetupConfirmRateThrottle,
@@ -155,6 +156,56 @@ def door_screen_code(request):
     )
     reply["Cache-Control"] = "no-store"
     return reply
+
+
+def _plan_link(request):
+    scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
+    return plan_link.lookup(raw.strip()) if scheme == "PlanLink" else None
+
+
+_PLAN_EXPIRED = {
+    "detail": "Lenken er utløpt eller ugyldig. Bruk lenken i den nyeste e-posten du fikk, eller skriv til post@alternativjul.no.",
+    "code": "plan_link_invalid",
+}
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([PlanLinkRateThrottle])
+def my_plan(request):
+    """«Min plan», for the page the placement e-mail links to. Authorised by the secret link in it, sent as
+    `Authorization: PlanLink <token>`, and nothing else: it is not a login. Shows only that person's own
+    published placements, never who leads them."""
+    link = _plan_link(request)
+    if link is None:
+        return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
+    reply = Response(
+        {
+            "event": {"title": link.event.title},
+            "first_name": link.user.first_name,
+            "placements": publishing.told(link.event, link.user),
+        }
+    )
+    reply["Cache-Control"] = "no-store"
+    return reply
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([PlanLinkRateThrottle])
+def my_plan_feedback(request):
+    """POST {shift, message} from «Min plan»: feedback on a placement they were told, as from the app."""
+    link = _plan_link(request)
+    if link is None:
+        return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
+    if feedback_module.over_the_daily_limit(link.event, link.user):
+        return Response({"detail": "Du har sendt mange meldinger i dag. Prøv igjen i morgen."}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+    created, problem = feedback_module.submit(link.event, link.user, request.data.get("shift"), request.data.get("message"))
+    if problem:
+        return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
 
 
 @api_view(["POST", "DELETE"])
@@ -979,23 +1030,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "station_checkin": event.station_checkin,
                 # What they were told when the plan was published, for vakter still to come that they
                 # haven't checked in to. Not the live plan, which is a draft until it is published.
-                "planned": [
-                    {
-                        "shift": p.shift_id,
-                        "shift_title": p.shift.title,
-                        "date": p.shift.date,
-                        "start_time": p.shift.start_time,
-                        "end_time": p.shift.end_time,
-                        "skill_name": p.oppgave_slot.skill.name,
-                        "color": p.oppgave_slot.skill.color,
-                    }
-                    for p in PublishedPlacement.objects.filter(
-                        event=event, user=request.user, shift__date__gte=today, oppgave_slot__isnull=False
-                    )
-                    .exclude(shift_id__in=arrived_on)
-                    .select_related("shift", "oppgave_slot__skill")
-                    .order_by("shift__date", "shift__start_time")
-                ],
+                "planned": publishing.told(event, request.user, exclude_shifts=arrived_on),
             }
         )
 
@@ -1288,20 +1323,9 @@ class EventViewSet(viewsets.ModelViewSet):
         in the background; a person reads every one."""
         event = self.get_object()
         if request.method == "POST":
-            message = str(request.data.get("message") or "").strip()
-            if not 1 <= len(message) <= 1000:
-                return Response({"detail": "Skriv en tilbakemelding på inntil 1000 tegn."}, status=status.HTTP_400_BAD_REQUEST)
-            placement = PublishedPlacement.objects.filter(
-                event=event, user=request.user, shift_id=request.data.get("shift"), oppgave_slot__isnull=False
-            ).first()
-            if placement is None:
-                return Response(
-                    {"detail": "Du har ingen publisert plassering på denne vakten."}, status=status.HTTP_400_BAD_REQUEST
-                )
-            created = PlacementFeedback.objects.create(
-                event=event, user=request.user, shift=placement.shift, oppgave_slot=placement.oppgave_slot, message=message
-            )
-            feedback_module.start_sorting(created)
+            created, problem = feedback_module.submit(event, request.user, request.data.get("shift"), request.data.get("message"))
+            if problem:
+                return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
             return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
         if not _can_view_pool(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can read this."}, status=status.HTTP_403_FORBIDDEN)
