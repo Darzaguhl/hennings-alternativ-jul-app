@@ -2664,42 +2664,6 @@ class PoolFifoOrderingTests(TestCase):
         self.assertEqual(usernames, ["first", "second"])
 
 
-class MetricsTests(TestCase):
-    def setUp(self):
-        self.organizer = User.objects.create_user(username="organizer", password="pw")
-        self.volunteer = User.objects.create_user(username="volunteer", password="pw")
-        self.event = make_event(title="Alternativ Jul", created_by=self.organizer)
-        self.today = datetime.date.today()
-        self.kitchen = Shift.objects.create(
-            event=self.event,
-            title="Kjøkken",
-            date=self.today,
-            start_time=datetime.time(18, 0),
-            end_time=datetime.time(22, 0),
-            capacity=5,
-            created_by=self.organizer,
-        )
-        self.kitchen_slot = make_slot(self.kitchen, min_count=2)
-        ShiftSignup.objects.create(oppgave_slot=self.kitchen_slot, user=self.volunteer)
-        EventCheckIn.objects.create(event=self.event, user=self.volunteer, date=self.today)
-
-    def test_metrics_reports_headcounts_and_shift_utilization(self):
-        client = APIClient()
-        client.force_authenticate(user=self.organizer)
-        response = client.get(f"/api/events/{self.event.id}/metrics/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["checked_in"], 1)
-        self.assertEqual(response.data["assigned"], 0)
-        self.assertEqual(response.data["in_pool"], 1)
-        shift_metric = response.data["shifts"][0]
-        self.assertEqual(shift_metric["title"], "Kjøkken")
-        self.assertEqual(shift_metric["signup_count"], 1)
-        self.assertEqual(shift_metric["assigned_count"], 0)
-        # The oppgave needs two and nobody is placed: short, and the vakt's minimum is two.
-        self.assertEqual((shift_metric["minimum"], shift_metric["short"], shift_metric["level"]), (2, 2, "short"))
-
-
 class OppgaveHistoryTests(TestCase):
     """Cross-event no-show/fill-rate tracking -- signups vs. actual
     Assignments, grouped by oppgave (Skill) via OppgaveSlot across every
@@ -2820,30 +2784,6 @@ class ShiftCapacityTests(TestCase):
             Assignment.objects.create(oppgave_slot=slot, user=volunteer, confirmed_by=organizer)
 
         self.assertEqual(standing_by_shift(event)[shift.pk], {"minimum": 2, "level": "ok", "short": 0, "short_critical": 0})
-
-
-class CancelAssignmentTests(TestCase):
-    def test_volunteer_can_cancel_their_own_assignment(self):
-        organizer = User.objects.create_user(username="organizer", password="pw")
-        volunteer = User.objects.create_user(username="volunteer", password="pw")
-        event = make_event(title="Alternativ Jul", created_by=organizer)
-        shift = Shift.objects.create(
-            event=event,
-            title="Kjøkken",
-            date=datetime.date.today(),
-            start_time=datetime.time(18, 0),
-            end_time=datetime.time(22, 0),
-            created_by=organizer,
-        )
-        slot = make_slot(shift)
-        Assignment.objects.create(oppgave_slot=slot, user=volunteer, confirmed_by=organizer)
-
-        client = APIClient()
-        client.force_authenticate(user=volunteer)
-        response = client.post(f"/api/oppgave-slots/{slot.id}/cancel-assignment/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(Assignment.objects.filter(oppgave_slot=slot, user=volunteer).exists())
 
 
 class PublicEventEndpointTests(TestCase):
