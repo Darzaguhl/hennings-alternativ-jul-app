@@ -42,6 +42,12 @@ class Skill(models.Model):
         default=100,
         help_text="The order within the same priority: 1 is filled first and is the last to give people away.",
     )
+    instructions = models.TextField(
+        blank=True,
+        max_length=2000,
+        help_text="What the volunteers on this oppgave should know and do. Shown to them on «Min plan» once they are "
+        "placed, and read by anyone with that link: never put phone numbers or other personal details here.",
+    )
     is_flexible = models.BooleanField(
         default=False,
         help_text="\"Hva som helst\": the volunteer will help with anything. They wait in the pool at "

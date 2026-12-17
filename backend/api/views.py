@@ -94,6 +94,7 @@ from .serializers import (
     ShiftSerializer,
     ShiftSignupSerializer,
     SkillSerializer,
+    PublicSkillSerializer,
     UserAdminNoteSerializer,
     UserSerializer,
     X1SignupSerializer,
@@ -331,7 +332,7 @@ def public_skills(request):
     SkillViewSet."""
 
     skills = Skill.objects.all()
-    return Response(SkillSerializer(skills, many=True).data)
+    return Response(PublicSkillSerializer(skills, many=True).data)
 
 
 class EmailTokenObtainPairView(TokenObtainPairView):

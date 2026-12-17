@@ -176,6 +176,7 @@ def told(event, user, *, exclude_shifts=()):
             "end_time": p.shift.end_time,
             "skill": p.oppgave_slot.skill_id,
             "skill_name": p.oppgave_slot.skill.name,
+            "instructions": p.oppgave_slot.skill.instructions,
             "color": p.oppgave_slot.skill.color,
         }
         for p in PublishedPlacement.objects.filter(

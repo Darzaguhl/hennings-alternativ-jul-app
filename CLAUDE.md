@@ -214,7 +214,10 @@ backend/
   take `Authorization: PlanLink <token>` and do nothing else: **it is not a login**, so
   never let this scheme authenticate any other endpoint. It shows only that person's
   published placements (`publishing.told`), never who leads them, and feedback goes
-  through the same `feedback.submit` as the app's.
+  through the same `feedback.submit` as the app's. Each placement also carries the oppgave's
+  `Skill.instructions` (what the volunteers on it should do, written by an admin). That text is
+  readable by anyone with a link, so it is kept off the unauthenticated `public_skills`
+  catalogue (`PublicSkillSerializer`): never add it there, and never put contact details in it.
 
 - **Arbeidspakker (`api/work.py`, `WorkPackage`, `WorkTask`).** A practical job that is part of the vakter
   (rigging, setting up, taking down), done by the volunteers on one oppgave and led by its leader. It can
