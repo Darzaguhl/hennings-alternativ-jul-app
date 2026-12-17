@@ -32,6 +32,14 @@ User = get_user_model()
 class SkillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Skill
+        fields = ["id", "name", "is_flexible", "priority", "rank", "color", "instructions"]
+
+
+class PublicSkillSerializer(SkillSerializer):
+    """The catalogue as the signup page sees it, before anyone has signed in: the instructions are only for the
+    people placed on the oppgave."""
+
+    class Meta(SkillSerializer.Meta):
         fields = ["id", "name", "is_flexible", "priority", "rank", "color"]
 
 
