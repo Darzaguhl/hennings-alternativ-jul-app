@@ -8,6 +8,7 @@ from collections import Counter
 
 from django.db.models import Exists, OuterRef, Q
 
+from .names import short_names_for_event
 from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
 from .publishing import unpublished_by_shift
@@ -79,6 +80,7 @@ def board(shift, viewer, *, runs_the_door):
     for user_id, skill_name in earlier.order_by("date").values_list("user_id", "oppgave_slot__skill__name"):
         last[user_id] = skill_name
 
+    short = short_names_for_event(shift.event, people)
     visible = []
     for user_id, row in people.items():
         if not runs_the_door and row["slot"] is not None and row["slot"] not in led:
@@ -89,6 +91,8 @@ def board(shift, viewer, *, runs_the_door):
                 "id": user_id,
                 # Leaders aren't given an email address to fall back on.
                 "name": _name(user) or (user.email if runs_the_door else "Uten navn"),
+                # For name tags and printed lists: worked out across the whole event (api/names.py).
+                "short_name": short.get(user_id) or "Uten navn",
                 **row,
                 "wishes": sorted(row["wishes"]),
                 "years": len(years.get(user_id, ())),
