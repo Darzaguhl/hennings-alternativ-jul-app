@@ -240,6 +240,13 @@ backend/
   plan» link) instead. One at a time; «Start på nytt» rebuilds it. It reuses the real oppgave catalogue and
   adds nothing to it. Anything new that lists people or events across events must decide what an øvelse does.
 
+- **Short names (`api/names.py`).** For name tags and printed lists: the first name in full and only as much of
+  the last name as it takes to tell apart everyone with that first name, **worked out across everyone in the
+  event** (signed up, placed or checked in), not per list, so a person has one name everywhere. Everyone in a
+  clash gets the same number of letters («Johan And», «Johan Ans»); a last name that starts another stays whole and
+  the longer gets one more letter; identical names are numbered. The planning board carries it as `short_name`
+  on each person. Anything new that prints or labels people should use it rather than shortening names itself.
+
 - **MatServ (`api/matserv.py`, `Kitchen`, `Dish`, `ServingStation`, `StationDish`, `FoodOrder`, `MatScreen`).** Refills of
   food while it is served: a serving station taps a dish, the kitchen that makes it says it is ready in the cabinet,
   the runner says it is delivered (`ordered → ready → delivered`, or `cancelled`). One order is open per station and
