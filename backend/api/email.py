@@ -110,3 +110,54 @@ def send_password_setup_email(setup_token) -> bool:
     except urllib.error.URLError as exc:
         logger.error("Failed to send password setup email to %s: %s", setup_token.user.email, exc)
         return False
+
+
+def send_placement_emails(messages) -> int:
+    """Tell volunteers where they are placed (or what changed). `messages` are dicts with `to`,
+    `first_name`, `lines` and `kinds`. Sent through Resend's batch endpoint, 100 to a call, since
+    sending one by one would hit Resend's rate limit. Returns how many were handed to Resend (all of them
+    when RESEND_API_KEY isn't set, as with the other e-mails: local dev and tests send nothing). Never
+    raises."""
+
+    import html
+
+    if not messages:
+        return 0
+    if not settings.RESEND_API_KEY:
+        logger.info("RESEND_API_KEY not set; skipping %d placement e-mails.", len(messages))
+        return len(messages)
+
+    def payload(m):
+        only_changes = m["kinds"] <= {"changed", "removed"}
+        name = html.escape(m["first_name"] or "")
+        items = "".join(f"<li>{html.escape(line)}</li>" for line in m["lines"])
+        return {
+            "from": settings.RESEND_FROM_EMAIL,
+            "to": [m["to"]],
+            "subject": "Endring i planen din – Alternativ Jul" if only_changes else "Din plassering – Alternativ Jul",
+            "html": (
+                f"<p>Hei{' ' + name if name else ''}!</p>"
+                f"<p>{'Dette har endret seg i planen din:' if only_changes else 'Slik ser planen din ut:'}</p>"
+                f"<ul>{items}</ul>"
+                f"<p>Du hører hvem som leder oppgaven når du sjekker inn. "
+                f"Passer det ikke? Gi tilbakemelding i appen, eller svar til post@alternativjul.no.</p>"
+                f"<p>Vi gleder oss til å se deg!</p>"
+            ),
+        }
+
+    sent = 0
+    for start in range(0, len(messages), 100):
+        batch = [payload(m) for m in messages[start : start + 100]]
+        request = urllib.request.Request(
+            "https://api.resend.com/emails/batch",
+            data=json.dumps(batch).encode("utf-8"),
+            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                if 200 <= response.status < 300:
+                    sent += len(batch)
+        except urllib.error.URLError as exc:
+            logger.error("Failed to send %d placement e-mails: %s", len(batch), exc)
+    return sent

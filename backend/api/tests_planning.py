@@ -172,7 +172,7 @@ class OverviewTests(PlanningBase):
         return next(r for r in self.overview(self.admin).data if r["shift"] == self.shift.id)
 
     def test_counts_fall_as_people_are_placed(self):
-        self.assertEqual(self.row(), {"shift": self.shift.id, "profile": "medium", "people": 2, "unplaced": 2, "short": 1, "short_critical": 0, "level": "short"})
+        self.assertEqual(self.row(), {"shift": self.shift.id, "profile": "medium", "people": 2, "unplaced": 2, "short": 1, "short_critical": 0, "level": "short", "unpublished": 0})
         self.place(self.admin, [self.ola], self.hosting)
         self.assertEqual((self.row()["unplaced"], self.row()["short"]), (1, 1))
         self.place(self.admin, [self.kari], self.kitchen)

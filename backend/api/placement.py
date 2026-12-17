@@ -10,6 +10,7 @@ from django.db.models import Exists, OuterRef, Q
 
 from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
+from .publishing import unpublished_by_shift
 from .staffing import NO_NEEDS, RANK, needs, standing_by_shift, status, table
 
 
@@ -148,6 +149,7 @@ def overview(event):
         placed_people.setdefault(shift_id, set()).add(user_id)
         placed_on_slot[slot_id] = placed_on_slot.get(slot_id, 0) + 1
     standing = standing_by_shift(event)
+    unpublished = unpublished_by_shift(event)
 
     return [
         {
@@ -158,6 +160,8 @@ def overview(event):
             "short": standing.get(shift.pk, NO_NEEDS)["short"],
             "short_critical": standing.get(shift.pk, NO_NEEDS)["short_critical"],
             "level": standing.get(shift.pk, NO_NEEDS)["level"],
+            # People whose placement on this vakt hasn't been published to them yet.
+            "unpublished": unpublished.get(shift.pk, 0),
         }
         for shift in event.shifts.all()
     ]

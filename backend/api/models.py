@@ -610,6 +610,40 @@ class DoorScreen(models.Model):
         return self.revoked_at is None and self.expires_at > timezone.now()
 
 
+class PublishedPlacement(models.Model):
+    """What a volunteer has been told about one vakt: the oppgave they were placed on when planning was
+    last published. Planning is a draft until then, so this, not the live Assignment, is what the
+    volunteer sees before arriving, and what a later publish is compared against so that only the
+    differences are sent."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="published_placements")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="published_placements")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="published_placements")
+    oppgave_slot = models.ForeignKey(
+        OppgaveSlot, on_delete=models.SET_NULL, null=True, blank=True, related_name="published_placements"
+    )
+    published_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ("user", "shift")
+
+
+class PlacementPublication(models.Model):
+    """One press of «Publiser»: who pressed it and what it sent."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="placement_publications")
+    published_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    published_at = models.DateTimeField(auto_now_add=True)
+    new_count = models.PositiveIntegerField(default=0)
+    changed_count = models.PositiveIntegerField(default=0)
+    removed_count = models.PositiveIntegerField(default=0)
+    recipients = models.PositiveIntegerField(default=0, help_text="People with something to be told.")
+    emailed = models.PositiveIntegerField(default=0, help_text="How many e-mails went out (filled in once they have).")
+
+    class Meta:
+        ordering = ["-published_at"]
+
+
 class HelpRequest(models.Model):
     """«Hent hjelp»: an oppgave leader says their oppgave needs more people now.
     Other leaders or an admin answer by sending someone across (a HelpMove). It

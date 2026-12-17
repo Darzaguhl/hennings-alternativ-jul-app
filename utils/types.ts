@@ -50,6 +50,18 @@ export interface ScheduleEntry {
   leaders?: string[];
 }
 
+// Where they were told they are placed, when the plan was published. Not the live plan, which is a draft
+// until then; and not who leads it, which they hear when they check in.
+export interface PlannedEntry {
+  shift: number;
+  shift_title: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  skill_name: string;
+  color: string;
+}
+
 export interface Schedule {
   date: string;
   // The vakt a check-in is for right now, and when it was done (attendance is
@@ -58,6 +70,8 @@ export interface Schedule {
   checked_in_at: string | null;
   signups: ScheduleEntry[];
   assignments: ScheduleEntry[];
+  // Published placements on vakter still to come that they haven't checked in to.
+  planned?: PlannedEntry[];
   // The event asks volunteers to say themselves when they are at their station.
   station_checkin?: boolean;
 }
