@@ -56,3 +56,10 @@ class FeedbackRateThrottle(UserRateThrottle):
 
     def allow_request(self, request, view):
         return True if request.method != "POST" else super().allow_request(request, view)
+
+
+class PlanLinkRateThrottle(AnonRateThrottle):
+    """The «Min plan» page is opened from an e-mail without logging in. Per IP; the tokens themselves cannot be
+    guessed, so this only stops scripted noise."""
+
+    scope = "plan"

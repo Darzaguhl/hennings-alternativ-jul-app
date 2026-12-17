@@ -654,6 +654,22 @@ class PlacementPublication(models.Model):
         ordering = ["-published_at"]
 
 
+class PlanLink(models.Model):
+    """The secret link in a «your placement» e-mail, to the «Min plan» page on the website. It holds a long
+    random token and can only show that person's own published placements and send feedback about them:
+    it is not a login. Only a hash of the token is kept. Several can be valid at once (each e-mail gets its
+    own), and all stop working when the event is over."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="plan_links")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="plan_links")
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
 class AIRun(models.Model):
     """One call to an AI: which task, which provider and model, how long, how many tokens, whether it
     worked. Not what was sent or answered: that stays out of the log."""

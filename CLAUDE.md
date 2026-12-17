@@ -206,6 +206,16 @@ backend/
   because the server makes the request. Used so far by volunteer feedback
   (`api/feedback.py`, `PlacementFeedback`, the queue in Planlegging).
 
+- **«Min plan» links (`api/plan_link.py`, `PlanLink`).** Each «Din plassering» e-mail
+  carries a secret link to the website's `min-plan.html#<token>` (the token is in the
+  fragment, so no server or log sees it). Only a hash is stored; several links per
+  person can be valid at once (each e-mail gets its own, the 10 newest are kept) and
+  all expire a week after the last vakt. `GET /api/plan/` and `POST /api/plan/feedback/`
+  take `Authorization: PlanLink <token>` and do nothing else: **it is not a login**, so
+  never let this scheme authenticate any other endpoint. It shows only that person's
+  published placements (`publishing.told`), never who leads them, and feedback goes
+  through the same `feedback.submit` as the app's.
+
 ## Deploy
 
 Backend and app are deployed separately (not covered by anything in this

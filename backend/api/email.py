@@ -114,7 +114,7 @@ def send_password_setup_email(setup_token) -> bool:
 
 def send_placement_emails(messages) -> int:
     """Tell volunteers where they are placed (or what changed). `messages` are dicts with `to`,
-    `first_name`, `lines` and `kinds`. Sent through Resend's batch endpoint, 100 to a call, since
+    `first_name`, `lines`, `kinds` and (optionally) `link`, the person's «Min plan» address. Sent through Resend's batch endpoint, 100 to a call, since
     sending one by one would hit Resend's rate limit. Returns how many were handed to Resend (all of them
     when RESEND_API_KEY isn't set, as with the other e-mails: local dev and tests send nothing). Never
     raises."""
@@ -126,6 +126,12 @@ def send_placement_emails(messages) -> int:
     if not settings.RESEND_API_KEY:
         logger.info("RESEND_API_KEY not set; skipping %d placement e-mails.", len(messages))
         return len(messages)
+
+    def link_html(m):
+        # Only ever an address we built ourselves (the website plus a random token), but escaped all the same.
+        if not m.get("link"):
+            return ""
+        return f'<p><a href="{html.escape(m["link"], quote=True)}">Se planen din og send oss en melding</a></p>'
 
     def payload(m):
         only_changes = m["kinds"] <= {"changed", "removed"}
@@ -139,8 +145,9 @@ def send_placement_emails(messages) -> int:
                 f"<p>Hei{' ' + name if name else ''}!</p>"
                 f"<p>{'Dette har endret seg i planen din:' if only_changes else 'Slik ser planen din ut:'}</p>"
                 f"<ul>{items}</ul>"
+                f"{link_html(m)}"
                 f"<p>Du hører hvem som leder oppgaven når du sjekker inn. "
-                f"Passer det ikke? Gi tilbakemelding i appen, eller svar til post@alternativjul.no.</p>"
+                f"Passer det ikke? Gi tilbakemelding på siden over (eller i appen), eller svar til post@alternativjul.no.</p>"
                 f"<p>Vi gleder oss til å se deg!</p>"
             ),
         }
