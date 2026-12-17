@@ -216,6 +216,15 @@ backend/
   published placements (`publishing.told`), never who leads them, and feedback goes
   through the same `feedback.submit` as the app's.
 
+- **Arbeidspakker (`api/work.py`, `WorkPackage`, `WorkTask`).** A practical job that is part of the vakter
+  (rigging, setting up, taking down), done by the volunteers on one oppgave and led by its leader. It can
+  **span several vakter** (`shifts` is many-to-many; carrying one over is adding a vakt) and points at the
+  oppgave itself (`skill`), not at a vakt's slot, since each vakt has its own. Empty `skill` = the whole vakt
+  (staff's). Status (open / in_progress / done), lateness and «nobody answers for it» are **worked out**, never
+  stored. Staff manage everything; a leader manages the packages on an oppgave they lead and ticks off tasks
+  they lead or own; whoever may not see one gets a 404. Keep `visible_to` and `can_see` in step, and pass
+  `is_staff` down when serializing a list (a per-package lookup was 21 queries for ten packages).
+
 ## Deploy
 
 Backend and app are deployed separately (not covered by anything in this

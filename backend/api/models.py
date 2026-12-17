@@ -670,6 +670,60 @@ class PlanLink(models.Model):
         ordering = ["-created_at"]
 
 
+class WorkPackage(models.Model):
+    """An arbeidspakke: a practical job that is part of the vakter, such as setting up the cloakroom or rigging
+    the food service, done by the volunteers on an oppgave and led by that oppgave's leader. It can span
+    several vakter (the preparation days are vakter too): it is one package with one set of tasks, however many
+    vakter it takes. It points at the oppgave itself (Skill), not at one vakt's slot, since each vakt has its
+    own. It is made of ordered WorkTasks, and whether it is open, under way or done is worked out from them
+    (api/work.py), not stored."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="work_packages")
+    shifts = models.ManyToManyField(Shift, related_name="work_packages", help_text="The vakter it runs over; at least one.")
+    skill = models.ForeignKey(
+        Skill,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="work_packages",
+        help_text="The oppgave whose people do it. Empty = whoever is on the vakt.",
+    )
+    area = models.CharField(max_length=60, blank=True, help_text="What it is about, e.g. «Garderoben». Groups the list.")
+    title = models.CharField(max_length=150)
+    description = models.TextField(blank=True, max_length=1000)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who answers for it. Empty = the leaders of its oppgave.",
+    )
+    due_time = models.TimeField(
+        null=True, blank=True, help_text="Done by this time on the last vakt's day. Empty = by the end of the last vakt."
+    )
+    position = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["area", "position", "id"]
+
+
+class WorkTask(models.Model):
+    """One step of a WorkPackage («Sette ut bord»), with instructions for whoever does it."""
+
+    package = models.ForeignKey(WorkPackage, on_delete=models.CASCADE, related_name="tasks")
+    title = models.CharField(max_length=200)
+    instructions = models.TextField(blank=True, max_length=1000)
+    position = models.PositiveSmallIntegerField(default=0)
+    done_at = models.DateTimeField(null=True, blank=True)
+    done_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["position", "id"]
+
+
 class AIRun(models.Model):
     """One call to an AI: which task, which provider and model, how long, how many tokens, whether it
     worked. Not what was sent or answered: that stays out of the log."""

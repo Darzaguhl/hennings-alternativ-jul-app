@@ -15,6 +15,8 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     oppgave_history, password_setup_preview, public_event,
                     public_skills, push_token, door_screen_code, my_plan, my_plan_feedback, request_password_setup, set_password)
 
+from .work_views import WorkPackageViewSet, WorkTaskViewSet
+
 router = routers.DefaultRouter()
 router.register(r'users', UserViewSet)
 router.register(r'events', EventViewSet)
@@ -32,6 +34,8 @@ router.register(r'donors', DonorViewSet, basename='donor')
 router.register(r'donor-contacts', DonorContactViewSet, basename='donor-contact')
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
+router.register(r'work-packages', WorkPackageViewSet, basename='work-package')
+router.register(r'work-tasks', WorkTaskViewSet, basename='work-task')
 router.register(r'guest-counts', GuestCountViewSet, basename='guest-count')
 
 urlpatterns = [

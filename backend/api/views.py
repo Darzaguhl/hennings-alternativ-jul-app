@@ -21,6 +21,7 @@ from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import feedback as feedback_module
 from . import ready as ready_module
+from . import work as work_module
 from . import todo as todo_module
 from .ai import AIError, run_task
 from .ai.providers import PROVIDERS as AI_PROVIDERS
@@ -1431,6 +1432,19 @@ class EventViewSet(viewsets.ModelViewSet):
         if not todo_module.can_see(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
         return Response(todo_module.build(event, request.user))
+
+    @action(detail=True, methods=["post"], url_path="work-packages/copy")
+    def copy_work_packages(self, request, pk=None):
+        """POST {from_event}: copy an earlier event's arbeidspakker (and their tasks) onto the vakter here with the
+        same titles. Admins only. Nothing that was done comes along. Returns how many were copied and skipped."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can do this."}, status=status.HTTP_403_FORBIDDEN)
+        source = get_object_or_404(Event, pk=request.data.get("from_event") or 0)
+        if source.pk == event.pk:
+            return Response({"detail": "Velg et annet arrangement."}, status=status.HTTP_400_BAD_REQUEST)
+        copied, skipped = work_module.copy_from(event, source)
+        return Response({"copied": copied, "skipped": skipped})
 
     @action(detail=True, methods=["get"], url_path="ready")
     def ready(self, request, pk=None):
