@@ -48,6 +48,13 @@ class DoorScreenRateThrottle(AnonRateThrottle):
     scope = "door_screen"
 
 
+class MatScreenRateThrottle(AnonRateThrottle):
+    """The MatServ tablets poll for orders every few seconds, several behind one venue address. A secret link is
+    needed anyway, so this only stops scripted noise."""
+
+    scope = "mat_screen"
+
+
 class FeedbackRateThrottle(UserRateThrottle):
     """A volunteer sending feedback: a few a day is plenty, and each one may cost an AI call. Reading the
     queue is not limited."""

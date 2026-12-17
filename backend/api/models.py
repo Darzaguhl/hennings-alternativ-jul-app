@@ -1463,3 +1463,126 @@ class GuestCount(models.Model):
 
     def __str__(self) -> str:
         return f"{self.date}: {self.guests}"
+
+
+class Kitchen(models.Model):
+    """MatServ: a kitchen that makes dishes and gets the refill orders for them («Hovedkjøkken»)."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="kitchens")
+    name = models.CharField(max_length=80)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Dish(models.Model):
+    """MatServ: a dish that is served and refilled («Ribbe»), made at one kitchen. Not the same as a FoodItem,
+    which is what is bought; this is what is on the serving table."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="dishes")
+    name = models.CharField(max_length=80)
+    kitchen = models.ForeignKey(Kitchen, on_delete=models.CASCADE, related_name="dishes")
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ServingStation(models.Model):
+    """MatServ: where food is served and refills are asked for («Marmorsalen · Varmmat»). It offers some
+    of the dishes, in the order they stand on the table (StationDish)."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="serving_stations")
+    name = models.CharField(max_length=80)
+    position = models.PositiveSmallIntegerField(default=0)
+    dishes = models.ManyToManyField(Dish, through="StationDish", related_name="stations")
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class StationDish(models.Model):
+    station = models.ForeignKey(ServingStation, on_delete=models.CASCADE, related_name="station_dishes")
+    dish = models.ForeignKey(Dish, on_delete=models.CASCADE, related_name="station_dishes")
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        unique_together = ("station", "dish")
+
+
+class FoodOrder(models.Model):
+    """MatServ: one request for more of a dish at a serving station. ordered → ready (the kitchen has it in the
+    cabinet) → delivered (the runner has taken it to the station); or cancelled. Only one is open per station
+    and dish: asking again only makes it urgent."""
+
+    STATUS_ORDERED = "ordered"
+    STATUS_READY = "ready"
+    STATUS_DELIVERED = "delivered"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_ORDERED, "Bestilt"),
+        (STATUS_READY, "Klar i skapet"),
+        (STATUS_DELIVERED, "Levert"),
+        (STATUS_CANCELLED, "Avbrutt"),
+    )
+    OPEN = (STATUS_ORDERED, STATUS_READY)
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="food_orders")
+    station = models.ForeignKey(ServingStation, on_delete=models.CASCADE, related_name="orders")
+    dish = models.ForeignKey(Dish, on_delete=models.CASCADE, related_name="orders")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_ORDERED)
+    urgent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(default=timezone.now)
+    ready_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["station", "dish"],
+                condition=models.Q(status__in=["ordered", "ready"]),
+                name="one_open_order_per_station_and_dish",
+            )
+        ]
+
+
+class MatScreen(models.Model):
+    """MatServ: a tablet at a serving station, a kitchen, or with the runner. Like DoorScreen it is never
+    signed in as a person: it holds a secret link (only a hash is kept) that works for this one role, for this
+    event, until it expires or staff cut it off."""
+
+    ROLE_SERVING = "serving"
+    ROLE_KITCHEN = "kitchen"
+    ROLE_RUNNER = "runner"
+    ROLE_CHOICES = ((ROLE_SERVING, "Servering"), (ROLE_KITCHEN, "Kjøkken"), (ROLE_RUNNER, "Runner"))
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="mat_screens")
+    role = models.CharField(max_length=10, choices=ROLE_CHOICES)
+    station = models.ForeignKey(ServingStation, on_delete=models.CASCADE, null=True, blank=True, related_name="screens")
+    kitchen = models.ForeignKey(Kitchen, on_delete=models.CASCADE, null=True, blank=True, related_name="screens")
+    token_hash = models.CharField(max_length=64, unique=True)
+    label = models.CharField(max_length=60, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    @property
+    def is_active(self) -> bool:
+        return self.revoked_at is None and self.expires_at > timezone.now()

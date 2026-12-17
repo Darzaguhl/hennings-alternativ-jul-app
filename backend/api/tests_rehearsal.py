@@ -60,6 +60,14 @@ class RehearsalTests(TestCase):
         self.assertTrue(self.real.is_active)
         self.assertEqual(self.real.shifts.count(), 0)
 
+    def test_it_has_matserv_with_orders_at_different_steps(self):
+        event = self.start()
+        self.assertEqual(event.kitchens.count(), 2)
+        self.assertEqual(event.serving_stations.count(), 3)
+        statuses = set(event.food_orders.values_list("status", flat=True))
+        self.assertEqual(statuses, {"ordered", "ready"})
+        self.assertTrue(event.food_orders.filter(urgent=True).exists())
+
     def test_everyone_invented_has_an_address_that_can_never_be_real(self):
         self.start()
         invented = User.objects.filter(email__iendswith="@ovelse.invalid")

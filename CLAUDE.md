@@ -237,6 +237,17 @@ backend/
   plan» link) instead. One at a time; «Start på nytt» rebuilds it. It reuses the real oppgave catalogue and
   adds nothing to it. Anything new that lists people or events across events must decide what an øvelse does.
 
+- **MatServ (`api/matserv.py`, `Kitchen`, `Dish`, `ServingStation`, `StationDish`, `FoodOrder`, `MatScreen`).** Refills of
+  food while it is served: a serving station taps a dish, the kitchen that makes it says it is ready in the cabinet,
+  the runner says it is delivered (`ordered → ready → delivered`, or `cancelled`). One order is open per station and
+  dish (a DB constraint); asking again only makes it urgent. Not the same as `FoodItem`/`PlanLine`, which is what is
+  bought. The tablets are **never signed in**: each holds a secret link for one role (`MatScreen`, only a hash kept,
+  expires, can be cut off), sent as `Authorization: MatScreen <token>` to `/api/matserv/screen/…`, like the door
+  screens. A screen may only do its own role's tap and only on its own station's or kitchen's orders; that is
+  tested (`tests_matserv.py`), so keep it that way when adding an action. The layout is saved whole
+  (`PUT …/matserv/layout/`, new items carry any id that isn't an existing one) and refuses to remove what has open
+  orders. The øvelse comes with a layout and orders.
+
 ## Deploy
 
 Backend and app are deployed separately (not covered by anything in this
