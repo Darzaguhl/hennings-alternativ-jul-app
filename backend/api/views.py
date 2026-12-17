@@ -1802,61 +1802,6 @@ class EventViewSet(viewsets.ModelViewSet):
         invite.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(detail=True, methods=["get"], url_path="metrics")
-    def metrics(self, request, pk=None):
-        """Headcount + per-oppgave utilization for a given day (defaults
-        to today)."""
-
-        event = self.get_object()
-
-        date_param = request.query_params.get("date")
-        if date_param:
-            try:
-                target_date = datetime.date.fromisoformat(date_param)
-            except ValueError:
-                return Response({"detail": "date must be YYYY-MM-DD"}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            target_date = timezone.localdate()
-
-        # Check-ins are per vakt: count people, and those still to be placed.
-        checkins = list(EventCheckIn.objects.filter(event=event, date=target_date).values_list("user_id", "shift_id"))
-        placed = set(Assignment.objects.filter(event=event, date=target_date).values_list("user_id", "shift_id"))
-        checked_in_count = len({user_id for user_id, _ in checkins})
-        assigned_count = len(placed)
-        waiting = sum(
-            1
-            for user_id, shift_id in checkins
-            if (shift_id and (user_id, shift_id) not in placed)
-            or (not shift_id and user_id not in {u for u, _ in placed})
-        )
-
-        standing = standing_by_shift(event)
-        shift_metrics = [
-            {
-                "id": shift.id,
-                "title": shift.title,
-                "criticality": shift.criticality,
-                "profile": shift.profile,
-                "capacity": shift.capacity,
-                "signup_count": shift.signup_count,
-                "assigned_count": shift.assigned_count,
-                "is_full": shift.is_full,
-                # The sum of the oppgaver's minimums, and how the vakt stands against them.
-                **standing.get(shift.id, NO_NEEDS),
-            }
-            for shift in Shift.objects.filter(event=event, date=target_date)
-        ]
-
-        return Response(
-            {
-                "date": target_date.isoformat(),
-                "checked_in": checked_in_count,
-                "assigned": assigned_count,
-                "in_pool": waiting,
-                "shifts": shift_metrics,
-            }
-        )
-
 
 def _conflicting_signup(user, shift):
     """The user's existing ShiftSignup in this event for a vakt that's been
@@ -2186,7 +2131,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
 
 class OppgaveSlotViewSet(viewsets.ModelViewSet):
     """Admin-curated (vakt, oppgave) combinations -- see OppgaveSlot.
-    Signup/withdraw/cancel-assignment live here now (moved from
+    Signup and withdraw live here now (moved from
     ShiftViewSet) since a volunteer expresses interest in a specific
     oppgave on a vakt, not just the vakt itself."""
 
@@ -2296,19 +2241,6 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         mine = {"shift": oppgave_slot.shift, "user": request.user}
         if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
             Assignment.objects.filter(**mine).delete()
-        return Response(OppgaveSlotSerializer(oppgave_slot, context={"request": request}).data)
-
-    @action(detail=True, methods=["post"], url_path="cancel-assignment")
-    def cancel_assignment(self, request, pk=None):
-        """Let a volunteer cancel their own confirmed assignment to this
-        oppgave (plans changed after being placed)."""
-
-        oppgave_slot = self.get_object()
-        deleted, _ = Assignment.objects.filter(oppgave_slot=oppgave_slot, user=request.user).delete()
-        if not deleted:
-            return Response(
-                {"detail": "You don't have a confirmed assignment for this oppgave."}, status=status.HTTP_400_BAD_REQUEST
-            )
         return Response(OppgaveSlotSerializer(oppgave_slot, context={"request": request}).data)
 
 
