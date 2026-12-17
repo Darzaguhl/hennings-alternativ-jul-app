@@ -168,6 +168,7 @@ def told(event, user, *, exclude_shifts=()):
             "date": p.shift.date,
             "start_time": p.shift.start_time,
             "end_time": p.shift.end_time,
+            "skill": p.oppgave_slot.skill_id,
             "skill_name": p.oppgave_slot.skill.name,
             "color": p.oppgave_slot.skill.color,
         }

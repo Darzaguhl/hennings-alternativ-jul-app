@@ -164,6 +164,12 @@ def _plan_link(request):
     return plan_link.lookup(raw.strip()) if scheme == "PlanLink" else None
 
 
+def _with_work(event, placements):
+    """Each told placement with the arbeidspakker the volunteer is part of on that vakt."""
+    work = work_module.for_volunteer(event, placements)
+    return [{**placement, "work": work.get(placement["shift"], [])} for placement in placements]
+
+
 _PLAN_EXPIRED = {
     "detail": "Lenken er utløpt eller ugyldig. Bruk lenken i den nyeste e-posten du fikk, eller skriv til post@alternativjul.no.",
     "code": "plan_link_invalid",
@@ -185,7 +191,7 @@ def my_plan(request):
         {
             "event": {"title": link.event.title},
             "first_name": link.user.first_name,
-            "placements": publishing.told(link.event, link.user),
+            "placements": _with_work(link.event, publishing.told(link.event, link.user)),
         }
     )
     reply["Cache-Control"] = "no-store"
