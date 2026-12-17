@@ -19,6 +19,7 @@ import random
 from django.db import transaction
 from django.utils import timezone
 
+from . import matserv
 from .models import (
     Assignment,
     Event,
@@ -147,6 +148,7 @@ def build(creator):
         _place(event, now, shifts, slots, signups, creator, rng)
         _help(event, shifts, slots, skills, leaders)
         _work(event, now, shifts, skills, leaders)
+        _food(event)
     return event
 
 
@@ -244,6 +246,25 @@ def _work(event, now, shifts, skills, leaders):
         "Rydde og vaske ned", "Opprydding", unled, [coming], None, None,
         [("Samle søppel", "Sorter plast og rest."), ("Vaske gulv", "")],
     )
+
+
+def _food(event):
+    """MatServ with its starting layout and a few orders at different steps, so the kitchen has something to tap."""
+    matserv.load_demo(event)
+    stations = list(event.serving_stations.all())
+    dishes = {d.name: d for d in event.dishes.all()}
+    placed = [
+        place(stations[0], dishes["Ribbe"]),
+        place(stations[0], dishes["Poteter"]),
+        place(stations[0], dishes["Pinnekjøtt"]),
+        place(stations[2], dishes["Medisterkaker"]),
+    ]
+    matserv.place(stations[0], dishes["Poteter"])  # asked twice: urgent
+    matserv.mark_ready(placed[2])
+
+
+def place(station, dish):
+    return matserv.place(station, dish)
 
 
 def remove(event):

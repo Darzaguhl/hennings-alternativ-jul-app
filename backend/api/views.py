@@ -19,6 +19,7 @@ from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
+from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import ready as ready_module
@@ -46,6 +47,11 @@ from .models import (
     Rating,
     StandingOverride,
     DoorScreen,
+    Dish,
+    FoodOrder,
+    Kitchen,
+    MatScreen,
+    ServingStation,
     Event,
     EventCheckIn,
     HelpRequest,
@@ -94,6 +100,7 @@ from .serializers import (
 )
 from .throttling import (
     DoorScreenRateThrottle,
+    MatScreenRateThrottle,
     FeedbackRateThrottle,
     PlanLinkRateThrottle,
     InventoryIdentifyRateThrottle,
@@ -158,6 +165,88 @@ def door_screen_code(request):
     )
     reply["Cache-Control"] = "no-store"
     return reply
+
+
+_MAT_INACTIVE = {
+    "detail": "Skjermen er koblet fra eller utløpt. Be en ansvarlig om en ny lenke.",
+    "code": "screen_inactive",
+}
+
+
+def _mat_screen(request):
+    """The MatServ screen this request comes from, by `Authorization: MatScreen <token>`; none if the link is
+    unknown, expired or cut off."""
+    scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
+    screen = matserv.lookup(raw.strip()) if scheme == "MatScreen" else None
+    if screen is not None:
+        now = timezone.now()
+        if screen.last_seen_at is None or now - screen.last_seen_at > datetime.timedelta(seconds=30):
+            MatScreen.objects.filter(pk=screen.pk).update(last_seen_at=now)
+    return screen
+
+
+def _mat_reply(screen):
+    reply = Response(matserv.feed(screen))
+    reply["Cache-Control"] = "no-store"
+    return reply
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([MatScreenRateThrottle])
+def mat_screen_feed(request):
+    """What a MatServ tablet shows now. Authorised by its own secret link and nothing else: not a login."""
+    screen = _mat_screen(request)
+    if screen is None:
+        return Response(_MAT_INACTIVE, status=status.HTTP_401_UNAUTHORIZED)
+    return _mat_reply(screen)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([MatScreenRateThrottle])
+def mat_screen_order(request):
+    """A serving station asks for more of a dish: POST {dish}."""
+    screen = _mat_screen(request)
+    if screen is None:
+        return Response(_MAT_INACTIVE, status=status.HTTP_401_UNAUTHORIZED)
+    if screen.role != MatScreen.ROLE_SERVING:
+        return Response({"detail": "Denne skjermen kan ikke bestille."}, status=status.HTTP_403_FORBIDDEN)
+    dish = Dish.objects.filter(pk=request.data.get("dish") or 0, event=screen.event).first()
+    if dish is None:
+        return Response({"detail": "Retten finnes ikke."}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        matserv.place(screen.station, dish)
+    except matserv.MatError as err:
+        return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+    return _mat_reply(screen)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([MatScreenRateThrottle])
+def mat_screen_act(request, order_id, action):
+    """One tap on an order: the station cancels its own, the kitchen says it is ready, the runner says delivered.
+    Each screen may only do its own role's tap, and only on its own orders."""
+    screen = _mat_screen(request)
+    if screen is None:
+        return Response(_MAT_INACTIVE, status=status.HTTP_401_UNAUTHORIZED)
+    allowed = {"cancel": MatScreen.ROLE_SERVING, "ready": MatScreen.ROLE_KITCHEN, "deliver": MatScreen.ROLE_RUNNER}
+    if action not in allowed or screen.role != allowed[action]:
+        return Response({"detail": "Denne skjermen kan ikke gjøre det."}, status=status.HTTP_403_FORBIDDEN)
+    order = FoodOrder.objects.select_related("dish").filter(pk=order_id, event=screen.event).first()
+    if order is None or (screen.station_id and order.station_id != screen.station_id) or (
+        screen.kitchen_id and order.dish.kitchen_id != screen.kitchen_id
+    ):
+        return Response({"detail": "Bestillingen finnes ikke."}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        matserv.ACTIONS[action](order)
+    except matserv.MatError as err:
+        return Response({"detail": str(err)}, status=status.HTTP_409_CONFLICT)
+    return _mat_reply(screen)
 
 
 def _plan_link(request):
@@ -1261,6 +1350,103 @@ class EventViewSet(viewsets.ModelViewSet):
             screen.revoked_at = timezone.now()
             screen.save(update_fields=["revoked_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["get"], url_path="matserv")
+    def matserv_overview(self, request, pk=None):
+        """MatServ for the dashboard: the layout, the open orders and the last delivered, and the screens on."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can see this."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(
+            {
+                "layout": matserv.layout(event),
+                **matserv.overview(event),
+                "screens": [
+                    {
+                        "id": s.pk, "role": s.role, "label": s.label, "title": matserv.screen_title(s),
+                        "created_at": s.created_at, "expires_at": s.expires_at, "last_seen_at": s.last_seen_at,
+                    }
+                    for s in matserv.active_screens(event)
+                ],
+            }
+        )
+
+    @action(detail=True, methods=["put"], url_path="matserv/layout")
+    def matserv_layout(self, request, pk=None):
+        """PUT {kitchens, dishes, stations}: the whole layout. Admins only."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can change this."}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            return Response(matserv.save_layout(event, request.data))
+        except matserv.MatError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["post"], url_path="matserv/demo")
+    def matserv_demo(self, request, pk=None):
+        """Fill an empty layout with the starting one (Marmorsalen, Restauranten, two kitchens). Admins only."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Only an admin can change this."}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            return Response(matserv.load_demo(event), status=status.HTTP_201_CREATED)
+        except matserv.MatError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_409_CONFLICT)
+
+    @action(detail=True, methods=["post"], url_path="matserv/screens")
+    def matserv_screens(self, request, pk=None):
+        """Link a tablet: POST {role, station | kitchen, label, hours}. Returns its secret token once."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            hours = int(request.data.get("hours", matserv.DEFAULT_HOURS))
+        except (TypeError, ValueError):
+            hours = 0
+        if not 1 <= hours <= matserv.MAX_HOURS:
+            return Response({"detail": f"Velg mellom 1 og {matserv.MAX_HOURS} timer."}, status=status.HTTP_400_BAD_REQUEST)
+        if matserv.active_screens(event).count() >= matserv.MAX_ACTIVE:
+            return Response({"detail": "Det er mange skjermer koblet til. Koble fra noen først."}, status=status.HTTP_400_BAD_REQUEST)
+        role = request.data.get("role")
+        if role not in dict(MatScreen.ROLE_CHOICES):
+            return Response({"detail": "Velg hva skjermen er til."}, status=status.HTTP_400_BAD_REQUEST)
+        station = ServingStation.objects.filter(pk=request.data.get("station") or 0, event=event).first()
+        kitchen = Kitchen.objects.filter(pk=request.data.get("kitchen") or 0, event=event).first()
+        try:
+            screen, raw = matserv.create_screen(
+                event, request.user, role, station=station, kitchen=kitchen, label=str(request.data.get("label") or ""), hours=hours
+            )
+        except matserv.MatError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {"id": screen.pk, "title": matserv.screen_title(screen), "role": screen.role, "token": raw, "expires_at": screen.expires_at},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=["delete"], url_path=r"matserv/screens/(?P<screen_id>[0-9]+)")
+    def matserv_disconnect(self, request, pk=None, screen_id=None):
+        """Cut a tablet off: its link stops working at once."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
+        screen = get_object_or_404(MatScreen, pk=screen_id, event=event)
+        if screen.revoked_at is None:
+            screen.revoked_at = timezone.now()
+            screen.save(update_fields=["revoked_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path=r"matserv/orders/(?P<order_id>[0-9]+)/(?P<what>cancel|ready|deliver)")
+    def matserv_order(self, request, pk=None, order_id=None, what=None):
+        """Staff correct an order from the dashboard: cancel it, say it is ready, or say it is delivered."""
+        event = self.get_object()
+        if not event.is_checkin_staff(request.user):
+            return Response({"detail": "Only staff can do this."}, status=status.HTTP_403_FORBIDDEN)
+        order = get_object_or_404(FoodOrder, pk=order_id, event=event)
+        try:
+            matserv.ACTIONS[what](order)
+        except matserv.MatError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_409_CONFLICT)
+        return Response(matserv.order_json(order))
 
     @action(detail=True, methods=["post"], url_path="self-checkin")
     def self_checkin(self, request, pk=None):
