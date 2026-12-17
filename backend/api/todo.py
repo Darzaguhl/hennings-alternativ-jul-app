@@ -17,6 +17,27 @@ from .staffing import needs, table
 URGENT, NORMAL = "urgent", "normal"
 
 
+def upcoming_slots(event, today):
+    """The oppgaver (not «Hva som helst») on vakter that have not been yet, with how many are placed on each."""
+    return list(
+        OppgaveSlot.objects.filter(event=event, shift__date__gte=today, skill__is_flexible=False)
+        .select_related("skill", "shift")
+        .prefetch_related("leaders")
+        .annotate(placed=Count("assignments"))
+    )
+
+
+def leaderless_by_shift(slots, standards):
+    """Per vakt, how many oppgaver have no leader. Only an oppgave that is actually wanted counts: one with
+    a minimum, or with someone placed on it."""
+    out = {}
+    for slot in slots:
+        need = needs(slot, standards)
+        if not slot.leaders.all() and ((need["minimum"] or 0) > 0 or slot.placed > 0):
+            out[slot.shift_id] = out.get(slot.shift_id, 0) + 1
+    return out
+
+
 def can_see(event, user) -> bool:
     return event.is_checkin_staff(user) or OppgaveSlot.objects.filter(event=event, leaders=user).exists()
 
@@ -26,12 +47,7 @@ def build(event, user):
     staff = event.is_checkin_staff(user)
     standards = table(event)
 
-    slots = list(
-        OppgaveSlot.objects.filter(event=event, shift__date__gte=today, skill__is_flexible=False)
-        .select_related("skill", "shift")
-        .prefetch_related("leaders")
-        .annotate(placed=Count("assignments"))
-    )
+    slots = upcoming_slots(event, today)
     led_by_me = {s.pk for s in slots if any(leader.pk == user.pk for leader in s.leaders.all())}
     shifts = {s.shift_id: s.shift for s in slots}
     # A shift with no oppgaver yet still belongs on the list for the people running things.
@@ -55,14 +71,12 @@ def build(event, user):
     for ask in open_help:
         help_by_shift[ask.shift_id] = help_by_shift.get(ask.shift_id, 0) + 1
 
-    minimum, target, leaderless = {}, {}, {}
+    minimum, target = {}, {}
     for slot in slots:
         need = needs(slot, standards)
         minimum[slot.shift_id] = minimum.get(slot.shift_id, 0) + (need["minimum"] or 0)
         target[slot.shift_id] = target.get(slot.shift_id, 0) + (need["target"] or 0)
-        # Only an oppgave that is actually wanted counts as missing a leader.
-        if not slot.leaders.all() and ((need["minimum"] or 0) > 0 or slot.placed > 0):
-            leaderless[slot.shift_id] = leaderless.get(slot.shift_id, 0) + 1
+    leaderless = leaderless_by_shift(slots, standards)
 
     vakter = []
     for shift in sorted(shifts.values(), key=lambda s: (s.date, s.start_time)):
