@@ -225,6 +225,18 @@ backend/
   they lead or own; whoever may not see one gets a 404. Keep `visible_to` and `can_see` in step, and pass
   `is_staff` down when serializing a list (a per-package lookup was 21 queries for ten packages).
 
+- **Øvelse (`api/rehearsal.py`, `Event.is_rehearsal`).** A practice event with invented volunteers, built around
+  "now" (one vakt just over, one running, the rest coming), so the organisers can try planning, publishing,
+  check-in, «Hent hjelp» and arbeidspakker before the real days. Its safety is layered, and each layer is tested
+  (`tests_rehearsal.py`): the invented people have addresses ending `@ovelse.invalid` (reserved, never real) and
+  **`email.py` and `push.py` refuse such addresses themselves**, whatever event they were reached from, so a new
+  send path must go through those functions or call `rehearsal.is_invented`; an øvelse can never be activated
+  (so the website and app never show it) and can't be the template for a real event's arbeidspakker; the roster
+  (`/api/users/`) leaves the invented people out unless `?rehearsal=1`; removing it deletes only users with that
+  domain. Publishing in an øvelse sends nothing and returns `practice_links` (each person's message and «Min
+  plan» link) instead. One at a time; «Start på nytt» rebuilds it. It reuses the real oppgave catalogue and
+  adds nothing to it. Anything new that lists people or events across events must decide what an øvelse does.
+
 ## Deploy
 
 Backend and app are deployed separately (not covered by anything in this

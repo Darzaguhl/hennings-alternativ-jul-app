@@ -14,6 +14,7 @@ from django.conf import settings
 from django.db import close_old_connections, transaction
 
 from .models import PushDevice
+from .rehearsal import is_invented
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +31,8 @@ def notify(users, title, body, data=None):
     surrounding transaction has been committed."""
     if not settings.PUSH_ENABLED:
         return
-    tokens = list(PushDevice.objects.filter(user__in=list(users)).values_list("token", flat=True))
+    people = [u for u in users if not is_invented(getattr(u, "email", ""))]  # never an øvelse's made-up people
+    tokens = list(PushDevice.objects.filter(user__in=people).values_list("token", flat=True))
     if not tokens:
         return
     messages = [{"to": t, "title": title, "body": body, "data": data or {}, "sound": "default"} for t in tokens]
