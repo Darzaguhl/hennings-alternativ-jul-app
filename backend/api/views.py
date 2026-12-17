@@ -20,6 +20,7 @@ from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, publishing
 from . import feedback as feedback_module
+from . import todo as todo_module
 from .ai import AIError, run_task
 from .ai.providers import PROVIDERS as AI_PROVIDERS
 from .ai.providers.openai_compatible import check_base_url
@@ -1396,6 +1397,15 @@ class EventViewSet(viewsets.ModelViewSet):
         except AIError as err:
             return Response({"ok": False, "code": err.code, "message": err.message})
         return Response({"ok": True, "model": result.model, "ms": int((time.monotonic() - started) * 1000)})
+
+    @action(detail=True, methods=["get"], url_path="todo")
+    def todo(self, request, pk=None):
+        """«Oversikt»: what needs doing now (numbers, most urgent first) and how the coming vakter stand.
+        Admins and the door staff see the whole event, an oppgave leader only their own oppgaver."""
+        event = self.get_object()
+        if not todo_module.can_see(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
+        return Response(todo_module.build(event, request.user))
 
     @action(detail=True, methods=["get"], url_path="placements/unpublished")
     def unpublished_placements(self, request, pk=None):
