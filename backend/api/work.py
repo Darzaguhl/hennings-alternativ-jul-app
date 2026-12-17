@@ -113,7 +113,9 @@ def due(package):
     if package.due_time is None:
         return window(last)[1]
     moment = datetime.datetime.combine(last.date, package.due_time)
-    if package.due_time < last.start_time:  # a vakt that runs past midnight
+    # Only a vakt that runs past midnight has an «after midnight» half: 01:00 on an 18:00-02:00 vakt is the next
+    # day. On an ordinary vakt a time before it starts is simply earlier that same day (done before it opens).
+    if last.end_time <= last.start_time and package.due_time < last.start_time:
         moment += datetime.timedelta(days=1)
     return timezone.make_aware(moment, timezone.get_current_timezone())
 
