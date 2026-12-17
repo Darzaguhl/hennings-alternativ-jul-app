@@ -18,32 +18,49 @@ per-day attendance and excusing absences. What is left of that design:
   volunteer's request to see or erase their data must be easy to honour.
   Mention this data (ratings, standing, attendance) in the signup privacy text.
 
-## Sign in with other identity providers (remaining)
+## Azure sign-in and the organisation's accounts (blocked: control of the alternativjul.no e-mail)
 
-**Done:** Google and Microsoft sign-in on the mobile app, the admin dashboard
-and the website signup form (`/api/auth/social/`, see `api/social.py` and
-`api/social_views.py`). A first sign-in with an unknown verified e-mail
-creates a volunteer account (the dashboard never creates one). A verified
-e-mail only auto-links to an account that has *no password*; accounts with a
-password sign in with it once and connect a provider on the dashboard's
-"Innlogging" page. Roles still come only from our own memberships.
+**Where it stands.** One Azure (Microsoft Entra External ID) tenant will sit in front of Google,
+Apple, Meta and an e-mail code, so the App Store's "Sign in with Apple" rule is met in one place.
+The backend part is built and switched off (`api/social.py`, provider `entra`, fails closed on
+e-mail trust; setup steps in `docs/azure-login-setup.md`). The old direct Google/Microsoft
+sign-in is gone everywhere; until Azure works the login is e-mail and password only. Account
+deletion («Slett konto») and the door-code check-in are done and unrelated to this.
 
-Still open:
+**Blocked on the organisation's accounts.** The user wants the Apple Developer, Expo and Azure
+accounts to belong to the organisation (legal name «ALTERNATIV JUL», org. no. 976123921, a
+*forening*), which needs control of an `@alternativjul.no` mailbox first (DNS is at Domeneshop,
+mail is on Microsoft 365). Do these once that is in place:
 
-- **Apple.** If the iOS app offers any third-party login, App Store review
-  expects Sign in with Apple alongside it, so this is effectively required
-  before the iOS app ships with Google/Microsoft buttons. Needs an Apple
-  Developer account (99 USD/year); same verification approach, plus Apple
-  only reports the e-mail on the very first sign-in.
-- **Meta/Facebook.** Needs an app review and business verification, and
-  doesn't always return an e-mail. Heaviest of the four.
-- **Connect/disconnect in the mobile app.** Only the dashboard has the
-  "Innlogging" page. A volunteer who set a password via the e-mailed link
-  and later taps Google in the app is told to use their password; give the
-  app the same connect screen if that comes up.
-- Microsoft work/school accounts only sign in when the tenant asserts domain
-  ownership (`xms_edov`); personal Microsoft accounts and Google always work.
-  Revisit if staff with work accounts are refused.
+- [ ] A shared role address (e.g. `app@alternativjul.no`) for Expo and Azure, with named admins.
+- [ ] **D-U-N-S** for «Alternativ Jul» (Apple's lookup, then request one; ~5 + 2 business days).
+      Open risk: whether an association gets one and is accepted as a legal entity.
+- [ ] **Apple Developer** as an Organization, enrolled by a named person with authority to sign
+      (two-factor Apple Account on an `@alternativjul.no` address). Update the board in the
+      register if it has changed (it was last updated in 2019) and have a short board decision
+      authorising the enrolment. Then add others as admins.
+- [ ] **Expo** account as an organisation (free plan: 15 Android + 15 iOS builds a month), then
+      `npx eas-cli login` and `eas init` to add the project id to `app.json`.
+- [ ] **Azure** external tenant with one app registration, a sign-up/sign-in flow with the e-mail
+      code, and Google, Apple and Meta added. Send back the tenant ID, subdomain, client ID and a
+      decoded test token per method (to set `ENTRA_TRUSTED_IDPS`; Microsoft doesn't document the
+      `email`/`idp` claims). Secrets only go into the Azure portal.
+
+**Then, in this order:**
+
+1. The Azure login screens in the website, dashboard and app, with the provider hint under the
+   e-mail field (domain → provider, already written: `js/login-hint.js`, `src/auth/loginHint.ts`,
+   `utils/loginHint.ts` on parked `feature/login-hint` branches) and «Bruk passord i stedet».
+   Password login stays on every screen.
+2. Connect/disconnect a provider to an existing account in the app (profile) and the dashboard
+   («Innlogging», removed for now). The backend keeps the endpoints and refuses a provider
+   sign-in on an address that has a password account until it is connected from inside.
+3. A real app build (EAS): push notifications (needs `PUSH_ENABLED=1` on Render), the phone lock
+   on the full-screen door code, and the check-in scan have never run on a device.
+4. Meta needs an app review and may not confirm e-mail addresses; by default a Meta sign-in can
+   only enter an account that is already linked.
+5. Dashboard staff on Microsoft work accounts: Azure may not vouch for the address; revisit if
+   they are refused.
 
 ## CRM for donors: what is left
 
