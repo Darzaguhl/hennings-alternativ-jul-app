@@ -68,14 +68,23 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
-    # Per-IP limits on the sensitive unauthenticated endpoints -- see
-    # api.throttling. Not a DEFAULT_THROTTLE_CLASSES entry, since the rest
-    # of the API is already behind IsAuthenticated and doesn't need this.
+    # Limits on the sensitive unauthenticated endpoints -- see api.throttling.
+    # Not a DEFAULT_THROTTLE_CLASSES entry, since the rest of the API is already
+    # behind IsAuthenticated and doesn't need this. The "_busy" rate is used on
+    # the event's days (registration: also while signup is open).
     "DEFAULT_THROTTLE_RATES": {
+        # Per network address. Everyone at the venue shares one.
         "register": "10/hour",
-        "login": "20/hour",
-        "password_setup_request": "5/hour",
+        "register_busy": "60/hour",
+        "login": "60/hour",
+        "login_busy": "600/hour",
+        "password_setup_request": "20/hour",
+        "password_setup_request_busy": "200/hour",
         "password_setup_confirm": "20/hour",
+        "password_setup_confirm_busy": "200/hour",
+        # Per account, the same every day.
+        "login_account": "10/hour",
+        "password_setup_email": "5/hour",
         "inventory_identify": "30/hour",
         "door_screen": "600/hour",
         # Tablets at the food service poll every few seconds, and several can share the venue's address.

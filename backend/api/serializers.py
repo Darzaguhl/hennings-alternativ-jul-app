@@ -1,3 +1,4 @@
+from django.db import IntegrityError, transaction
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as validate_password_strength
 from django.utils import timezone
@@ -182,18 +183,22 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         password = validated_data.get("password") or None
-        user = User.objects.create_user(
-            username=validated_data["email"],
-            email=validated_data["email"],
-            password=password,
-            first_name=validated_data["first_name"],
-            last_name=validated_data["last_name"],
-            phone=validated_data["phone"],
-            address=validated_data["address"],
-            birthdate=validated_data["birthdate"],
-            experience_notes=validated_data.get("experience_notes", ""),
-            about=validated_data.get("about", ""),
-        )
+        try:
+            with transaction.atomic():
+                user = User.objects.create_user(
+                    username=validated_data["email"],
+                    email=validated_data["email"],
+                    password=password,
+                    first_name=validated_data["first_name"],
+                    last_name=validated_data["last_name"],
+                    phone=validated_data["phone"],
+                    address=validated_data["address"],
+                    birthdate=validated_data["birthdate"],
+                    experience_notes=validated_data.get("experience_notes", ""),
+                    about=validated_data.get("about", ""),
+                )
+        except IntegrityError:  # the form was sent twice at once: the other one made the account
+            raise serializers.ValidationError({"email": ["An account with this email already exists."]})
         return user
 
 

@@ -105,8 +105,10 @@ from .throttling import (
     FeedbackRateThrottle,
     PlanLinkRateThrottle,
     InventoryIdentifyRateThrottle,
+    LoginAccountRateThrottle,
     LoginRateThrottle,
     PasswordSetupConfirmRateThrottle,
+    PasswordSetupEmailRateThrottle,
     PasswordSetupRequestRateThrottle,
     RegisterRateThrottle,
 )
@@ -337,7 +339,7 @@ def public_skills(request):
 
 class EmailTokenObtainPairView(TokenObtainPairView):
     serializer_class = EmailTokenObtainPairSerializer
-    throttle_classes = [LoginRateThrottle]
+    throttle_classes = [LoginRateThrottle, LoginAccountRateThrottle]
 
 User = get_user_model()
 
@@ -476,7 +478,7 @@ def set_password(request):
 
 @api_view(["POST"])
 @permission_classes([permissions.AllowAny])
-@throttle_classes([PasswordSetupRequestRateThrottle])
+@throttle_classes([PasswordSetupRequestRateThrottle, PasswordSetupEmailRateThrottle])
 def request_password_setup(request):
     """Unauthenticated: request a fresh password-setup/reset link, entered
     directly in the app (see the mobile app's set-password screen) instead
@@ -589,6 +591,7 @@ def _revoke_all_sessions_for(user) -> None:
         BlacklistedToken.objects.get_or_create(token=outstanding)
 
 
+@transaction.atomic
 def _resolve_checkin(event, user, performed_by, shift=None):
     """Check `user` in to a vakt and try to resolve a single Assignment
     automatically. Without `shift` the vakt is chosen by the clock (see
@@ -604,6 +607,8 @@ def _resolve_checkin(event, user, performed_by, shift=None):
         EventCheckIn.objects.get_or_create(event=event, user=user, date=timezone.localdate(), shift=None)
         return {"status": "pending_pool", "reason": "no_candidates", "shift": None, "candidates": []}
 
+    # One placement at a time per vakt, so two arrivals can't both take the last place.
+    Shift.objects.select_for_update(no_key=True).get(pk=shift.pk)
     _, arrived_now = EventCheckIn.objects.get_or_create(
         user=user, shift=shift, defaults={"event": event, "date": shift.date}
     )
@@ -887,11 +892,13 @@ class EventViewSet(viewsets.ModelViewSet):
         return Response(EventSerializer(event, context={"request": request}).data)
 
     @action(detail=False, methods=["post"], url_path="rehearsal")
+    @transaction.atomic
     def start_rehearsal(self, request):
         """«Start en øvelse»: a practice event with invented volunteers around now (see rehearsal.py). One at a time.
         Any admin may start one; the people who run the real event get the same roles in it."""
         if not (request.user.is_staff or _is_any_event_admin(request.user)):
             raise PermissionDenied("Only an admin can start an øvelse.")
+        User.objects.select_for_update(no_key=True).get(pk=request.user.pk)  # a double click makes one øvelse
         current = rehearsal_module.existing()
         if current:
             return Response(
@@ -1503,6 +1510,7 @@ class EventViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Si hvor mange du trenger (1–50)."}, status=status.HTTP_400_BAD_REQUEST)
         note = str(request.data.get("note") or "").strip()[:200]
         with transaction.atomic():
+            OppgaveSlot.objects.select_for_update(no_key=True).get(pk=slot.pk)
             ask = HelpRequest.objects.filter(oppgave_slot=slot, closed_at__isnull=True).first()
             if ask is None:
                 ask = HelpRequest(event=event, shift=slot.shift, oppgave_slot=slot, requested_by=request.user)
@@ -1877,6 +1885,7 @@ class EventViewSet(viewsets.ModelViewSet):
         return Response(entries)
 
     @action(detail=True, methods=["post"], url_path="assign")
+    @transaction.atomic
     def assign(self, request, pk=None):
         """Check-in staff (admins included) or the target oppgave's leader confirms a specific
         oppgave slot for a checked-in, unassigned volunteer — the final
@@ -1899,6 +1908,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        Shift.objects.select_for_update(no_key=True).get(pk=shift.pk)
         if not EventCheckIn.objects.filter(user=attendee, shift=shift).exists():
             # Someone who turned up with no vakt gets one by being placed.
             walk_in = EventCheckIn.objects.filter(event=event, user=attendee, date=shift.date, shift=None).first()
@@ -2420,6 +2430,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         instance.delete()
 
     @action(detail=True, methods=["post"], url_path="signup")
+    @transaction.atomic
     def signup(self, request, pk=None):
         """Express interest in this oppgave on this vakt. A user may hold
         several candidate signups for the same day, including more than
@@ -2429,8 +2440,12 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         has_relevant_experience/experience_notes before submitting."""
 
         oppgave_slot = self.get_object()
-        shift = oppgave_slot.shift
         user = request.user
+        # The checks below read before we save. Lock this person and this oppgave (always in that order), so
+        # two requests at once can't both pass them.
+        User.objects.select_for_update(no_key=True).get(pk=user.pk)
+        oppgave_slot = OppgaveSlot.objects.select_for_update(no_key=True).get(pk=oppgave_slot.pk)
+        shift = oppgave_slot.shift
 
         if oppgave_slot.is_full:
             return Response({"detail": "Denne oppgaven er full på denne vakten."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2565,7 +2580,11 @@ class X1SignupViewSet(viewsets.ModelViewSet):
                 f"Krever minst {_number_word(event.x1_min_core_shifts)} av vaktene "
                 f"fra vakt {event.x1_core_first}–{event.x1_core_last}."
             )
-        serializer.save(user=user)
+        try:
+            with transaction.atomic():
+                serializer.save(user=user)
+        except IntegrityError:  # two taps at once
+            raise ValidationError("Allerede meldt på som vaktleder (X1) for dette arrangementet.")
 
     def perform_destroy(self, instance):
         if instance.user != self.request.user and not _is_any_event_admin(self.request.user):

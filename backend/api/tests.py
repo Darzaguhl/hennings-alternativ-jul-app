@@ -2021,7 +2021,7 @@ class ThrottlingTests(TestCase):
         make_event(title="Hennings Alternativ Jul")
 
     def test_register_endpoint_is_throttled(self):
-        for i in range(10):
+        for i in range(60):  # signup is open here, so the busy limit
             response = self.client.post(
                 "/api/register/", valid_registration_payload(email=f"throttle{i}@example.com"), format="json"
             )
@@ -2034,7 +2034,7 @@ class ThrottlingTests(TestCase):
 
     def test_login_endpoint_is_throttled(self):
         User.objects.create_user(username="rate@example.com", email="rate@example.com", password="correct horse battery staple")
-        for _ in range(20):
+        for _ in range(10):
             response = self.client.post("/api/token/", {"email": "rate@example.com", "password": "wrong"}, format="json")
             self.assertEqual(response.status_code, 401)
 
