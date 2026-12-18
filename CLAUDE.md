@@ -14,6 +14,8 @@ ever need to clone this project fresh, clone that one, not `qr_app`, or
 you'll be looking at nine-migrations-old code and wonder why nothing
 matches.
 
+How all the parts fit together: [docs/architecture.md](docs/architecture.md).
+
 Related repos (not in this checkout):
 - Public website (registration form, no login) — separate static-site repo.
 - Admin dashboard (React/Vite) — separate repo, reachable via
