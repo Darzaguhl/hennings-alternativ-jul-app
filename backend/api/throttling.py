@@ -1,30 +1,101 @@
-from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
+import datetime
+import hashlib
+
+from django.db.models import Max, Min
+from django.utils import timezone
+from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
+
+# The busy days: from a few days before the first vakt (people sort out their passwords then) until the
+# day after the last one (a night vakt ends the next morning).
+EVENT_LEAD = datetime.timedelta(days=3)
+EVENT_TAIL = datetime.timedelta(days=1)
 
 
-class RegisterRateThrottle(AnonRateThrottle):
-    """Public self-registration. Generous enough for a household signing up
-    several people from one IP, tight enough to block scripted signups."""
+def event_time() -> bool:
+    """Whether the active event is on now, going by the dates of its vakter."""
+    from .models import Shift
+
+    dates = Shift.objects.filter(event__is_active=True).aggregate(first=Min("date"), last=Max("date"))
+    if dates["first"] is None:
+        return False
+    return dates["first"] - EVENT_LEAD <= timezone.localdate() <= dates["last"] + EVENT_TAIL
+
+
+def signup_time() -> bool:
+    """Whether volunteers are signing up now, or the event is on."""
+    from .models import Event
+
+    event = Event.objects.filter(is_active=True).first()
+    return bool(event and event.signups_open) or event_time()
+
+
+class BusyTimeMixin:
+    """A limit shared by everyone behind one network address, such as the wifi at the venue: low on
+    ordinary days, and the "<scope>_busy" rate while `busy()` says a crowd is expected."""
+
+    busy = staticmethod(event_time)
+
+    def get_rate(self):
+        scope = f"{self.scope}_busy" if self.busy() else self.scope
+        return self.THROTTLE_RATES[scope]
+
+
+class EmailRateThrottle(SimpleRateThrottle):
+    """A limit that follows the e-mail address in the request, the same every day. A request without
+    one is not counted here; the address limits and the view's validation still apply."""
+
+    def who(self, request, email):
+        return email
+
+    def get_cache_key(self, request, view):
+        email = request.data.get("email") if hasattr(request.data, "get") else None
+        if not isinstance(email, str) or not email.strip():
+            return None
+        ident = self.who(request, email.strip().lower())
+        return self.cache_format % {"scope": self.scope, "ident": hashlib.sha256(ident.encode()).hexdigest()}
+
+
+class RegisterRateThrottle(BusyTimeMixin, AnonRateThrottle):
+    """Public self-registration, per address. Busy while signup is open: a household, a school class or
+    a workplace may sign up from one address."""
 
     scope = "register"
+    busy = staticmethod(signup_time)
 
 
-class LoginRateThrottle(AnonRateThrottle):
-    """Login attempts, keyed by IP -- slows down credential stuffing without
-    locking out someone who just mistypes their password a few times."""
+class LoginRateThrottle(BusyTimeMixin, AnonRateThrottle):
+    """Login attempts per address. At the venue everyone shares one, so this is only the outer limit;
+    LoginAccountRateThrottle is what slows down guessing."""
 
     scope = "login"
 
 
-class PasswordSetupRequestRateThrottle(AnonRateThrottle):
+class LoginAccountRateThrottle(EmailRateThrottle):
+    """Login attempts on one account from one address. The address is part of it so that someone else
+    guessing cannot lock the real owner out."""
+
+    scope = "login_account"
+
+    def who(self, request, email):
+        return f"{email}|{self.get_ident(request)}"
+
+
+class PasswordSetupRequestRateThrottle(BusyTimeMixin, AnonRateThrottle):
     """The 'send me a password link' endpoint takes just an email and
     always responds the same way (see request_password_setup) -- without
-    this, it's a free way to spam an arbitrary inbox or burn through the
+    this, it's a free way to spam arbitrary inboxes or burn through the
     Resend quota."""
 
     scope = "password_setup_request"
 
 
-class PasswordSetupConfirmRateThrottle(AnonRateThrottle):
+class PasswordSetupEmailRateThrottle(EmailRateThrottle):
+    """Password links to one e-mail address, from wherever they are asked for."""
+
+    scope = "password_setup_email"
+
+
+class PasswordSetupConfirmRateThrottle(BusyTimeMixin, AnonRateThrottle):
     """Redeeming a password-setup/reset token. The token itself is
     unguessable (128 bits), so this is about limiting scripted noise
     rather than brute-forcing it."""

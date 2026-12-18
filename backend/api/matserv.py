@@ -224,12 +224,20 @@ def place(station, dish):
                 current.save(update_fields=["urgent"])
             return current
         try:
-            return FoodOrder.objects.create(event=station.event, station=station, dish=dish)
+            with transaction.atomic():  # so the look-up below still works after a clash
+                return FoodOrder.objects.create(event=station.event, station=station, dish=dish)
         except IntegrityError:  # two taps at once: the other one made it
             return FoodOrder.objects.get(station=station, dish=dish, status__in=FoodOrder.OPEN)
 
 
+def _lock(order):
+    """Two screens can tap the same order at once: read it again, under a lock, before changing it."""
+    order.refresh_from_db(from_queryset=FoodOrder.objects.select_for_update(no_key=True))
+
+
+@transaction.atomic
 def cancel(order):
+    _lock(order)
     if order.status == FoodOrder.STATUS_ORDERED:
         order.status = FoodOrder.STATUS_CANCELLED
         order.save(update_fields=["status"])
@@ -238,7 +246,9 @@ def cancel(order):
     return order
 
 
+@transaction.atomic
 def mark_ready(order):
+    _lock(order)
     if order.status == FoodOrder.STATUS_ORDERED:
         order.status = FoodOrder.STATUS_READY
         order.ready_at = timezone.now()
@@ -248,7 +258,9 @@ def mark_ready(order):
     return order
 
 
+@transaction.atomic
 def deliver(order):
+    _lock(order)
     if order.status == FoodOrder.STATUS_READY:
         order.status = FoodOrder.STATUS_DELIVERED
         order.delivered_at = timezone.now()

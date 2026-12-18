@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from . import plan_link, push
 from .email import send_placement_emails
-from .models import Assignment, PlacementPublication, PublishedPlacement
+from .models import Assignment, Event, PlacementPublication, PublishedPlacement
 
 log = logging.getLogger(__name__)
 
@@ -113,11 +113,13 @@ def _messages(event, groups):
 def publish(event, by):
     """Tell everyone what has changed since last time and remember it. Returns the PlacementPublication,
     or None when there is nothing to publish. The e-mails go out in the background."""
-    groups = diff(event)
-    new, changed, removed = groups
-    if not (new or changed or removed):
-        return None
     with transaction.atomic():
+        # One publish at a time: a second press waits, then finds nothing left to send.
+        Event.objects.select_for_update(no_key=True).get(pk=event.pk)
+        groups = diff(event)
+        new, changed, removed = groups
+        if not (new or changed or removed):
+            return None
         messages = _messages(event, groups)
         for change in new + changed:
             PublishedPlacement.objects.update_or_create(

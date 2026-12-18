@@ -175,11 +175,20 @@ backend/
   (`oppgave_history`, `MeSerializer.participation_years`) depend on it
   producing the same grouping.
 - **Sensitive unauthenticated endpoints are throttled per-endpoint**
-  (`throttling.py` + `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`:
-  `register`, `login`, `password_setup_request`, `password_setup_confirm`).
-  The rest of the API relies on `DEFAULT_PERMISSION_CLASSES = IsAuthenticated`
-  instead and isn't separately throttled. A new public endpoint should
-  probably get its own throttle scope, not ride on the defaults.
+  (`throttling.py` + `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]`). There are two
+  kinds. A limit per **network address** is shared by everyone on the venue's
+  wifi, so it is low on ordinary days and higher (`<scope>_busy`) on the event's
+  days: 3 days before the active event's first vakt to the day after its last
+  (registration: also while signup is open). A limit per **account** (login:
+  e-mail and address; password link: e-mail) is the same all year. Counters are
+  in memory. The rest of the API relies on `IsAuthenticated` and isn't
+  separately throttled. A new public endpoint should probably get its own scope.
+- **Requests run side by side** (`gunicorn.conf.py`: one process, eight
+  threads). Code that reads, decides and then saves must lock a row first
+  (`select_for_update(no_key=True)` inside `transaction.atomic`) or rely on a
+  database constraint and catch `IntegrityError` inside its own `atomic` block.
+  Signup locks the person, then the oppgave; placing and check-in lock the vakt.
+  SQLite ignores these locks, so local tests can't show a missing one.
 - **Env vars follow an `or`-not-`.get(default)` pattern for optional
   secrets** (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`) — a platform env var
   that's set-but-blank still satisfies `os.environ.get(key, default)`'s
