@@ -11,7 +11,7 @@ from . import matserv
 from .models import Event, FoodOrder, Membership, Shift, User
 from .serializers import RegisterSerializer
 from .throttling import (LoginRateThrottle, PasswordSetupConfirmRateThrottle, PasswordSetupRequestRateThrottle,
-                         RegisterRateThrottle, event_time, signup_time)
+                         PlanLinkRateThrottle, RegisterRateThrottle, event_time, signup_time)
 
 PASSWORD = "correct horse battery staple"
 
@@ -53,6 +53,7 @@ class EventTimeTests(TestCase):
         self.assertEqual([c().rate for c in classes], ["60/hour", "20/hour", "20/hour"])
         vakt(self.event, 0)
         self.assertEqual([c().rate for c in classes], ["600/hour", "200/hour", "200/hour"])
+        self.assertEqual(PlanLinkRateThrottle().rate, "2400/hour")
 
     def test_registration_follows_the_signup_period(self):
         self.event.signup_closes_at = timezone.now() - datetime.timedelta(days=1)
@@ -96,6 +97,34 @@ class SharedAddressTests(TestCase):
 
         self.assertEqual([ask("v1@example.test", f"10.0.1.{i}") for i in range(6)], [200] * 5 + [429])
         self.assertEqual(ask("v2@example.test", "10.0.1.1"), 200)
+
+
+class ClientAddressTests(TestCase):
+    """Behind the host's relays the forwarded-for chain changes between requests; the visitor's address doesn't."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        Event.objects.create(title="Jul", is_active=True)
+
+    def guess(self, visitor, relay, email="someone@example.test"):
+        headers = {"HTTP_X_FORWARDED_FOR": f"{visitor}, {relay}"} if visitor else {}
+        if visitor:
+            headers["HTTP_CF_CONNECTING_IP"] = visitor
+        return self.client.post("/api/token/", {"email": email, "password": "wrong"}, format="json", **headers).status_code
+
+    def test_one_visitor_is_counted_once_however_the_request_was_relayed(self):
+        codes = [self.guess("198.51.100.7", f"10.0.0.{i}") for i in range(11)]
+        self.assertEqual(codes, [401] * 10 + [429])
+
+    def test_two_visitors_are_counted_apart(self):
+        for i in range(11):
+            self.guess("198.51.100.7", f"10.0.0.{i}")
+        self.assertEqual(self.guess("198.51.100.8", "10.0.0.1"), 401)
+
+    def test_the_address_limit_holds_across_relays(self):
+        codes = [self.guess("198.51.100.7", f"10.0.0.{i}", email=f"u{i}@example.test") for i in range(61)]
+        self.assertEqual((codes.count(401), codes[-1]), (60, 429))
 
 
 class TwiceAtOnceTests(TestCase):

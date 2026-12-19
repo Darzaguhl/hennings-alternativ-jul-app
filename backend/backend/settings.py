@@ -91,6 +91,7 @@ REST_FRAMEWORK = {
         "mat_screen": "30000/hour",
         "feedback": "20/day",
         "plan": "240/hour",
+        "plan_busy": "2400/hour",
     },
 }
 
