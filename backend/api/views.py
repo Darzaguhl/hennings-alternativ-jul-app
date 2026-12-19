@@ -19,6 +19,7 @@ from .checkin import choose_vakt, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
+from . import notices
 from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
@@ -282,7 +283,7 @@ def my_plan(request):
         return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
     reply = Response(
         {
-            "event": {"title": link.event.title},
+            "event": {"title": link.event.title, "volunteer_info": link.event.volunteer_info},
             "first_name": link.user.first_name,
             "placements": _with_work(link.event, publishing.told(link.event, link.user)),
         }
@@ -875,7 +876,12 @@ class EventViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         if not self.get_object().is_admin(self.request.user):
             raise PermissionDenied("Only an admin can update this event.")
-        serializer.save()
+        announce = serializer.validated_data.pop("notify_volunteers", True)
+        with transaction.atomic():
+            before = serializer.instance.volunteer_info
+            event = serializer.save()
+            if announce and event.is_active and event.volunteer_info.strip() != before.strip():
+                notices.info_changed(event)
 
     @action(detail=True, methods=["post"], url_path="activate")
     def activate(self, request, pk=None):
@@ -1161,6 +1167,7 @@ class EventViewSet(viewsets.ModelViewSet):
         return Response(
             {
                 "date": today,
+                "volunteer_info": event.volunteer_info,
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
                 "signups": [entry(s) for s in mine(ShiftSignup)],
@@ -2183,12 +2190,16 @@ class ShiftViewSet(viewsets.ModelViewSet):
         # Leaders are per oppgave, so none of them owns the vakt itself.
         if not self.get_object().event.is_admin(self.request.user):
             raise PermissionDenied("Only an admin can edit vakter.")
-        serializer.save()
+        with transaction.atomic():
+            before = notices.as_told(serializer.instance)
+            notices.vakt_changed(serializer.save(), before)
 
     def perform_destroy(self, instance):
         if not instance.event.is_admin(self.request.user):
             raise PermissionDenied("Only an admin can delete this vakt.")
-        instance.delete()
+        with transaction.atomic():
+            notices.vakt_cancelled(instance)
+            instance.delete()
 
     def _planner(self, shift):
         """(may open the board, may place anyone)."""

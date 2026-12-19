@@ -298,6 +298,8 @@ class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     viewer_role = serializers.SerializerMethodField()
     signups_open = serializers.BooleanField(read_only=True)
+    # Whether rewriting volunteer_info should be announced; leave out for yes. Untick for a typo.
+    notify_volunteers = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = Event
@@ -305,6 +307,8 @@ class EventSerializer(serializers.ModelSerializer):
             "id",
             "title",
             "description",
+            "volunteer_info",
+            "notify_volunteers",
             "date",
             "is_active",
             "is_rehearsal",
@@ -333,7 +337,12 @@ class EventSerializer(serializers.ModelSerializer):
             "max_consecutive_shifts": {"min_value": 1},
             "warn_consecutive_shifts": {"min_value": 1},
             "x1_min_shifts": {"min_value": 1},
+            "volunteer_info": {"max_length": 4000},
         }
+
+    def create(self, validated_data):
+        validated_data.pop("notify_volunteers", None)
+        return super().create(validated_data)
 
     def validate(self, attrs):
         # A partial update sends only some fields: check the range as it will be.
