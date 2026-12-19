@@ -3,7 +3,7 @@ import datetime
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from .models import Assignment, ShiftSignup
+from .models import Assignment, Event, Shift, ShiftSignup, User
 from .tests import make_slot
 from .tests_planning import PlanningBase
 
@@ -63,3 +63,22 @@ class FewQueriesTests(PlanningBase):
         led = {s["title"] for s in shifts if s["is_led_by_viewer"]}
         self.assertIn("Vakt 8", led)
         self.assertIn("Vakt 9", led)
+
+    def test_the_volunteer_list_does_not_ask_once_per_person(self):
+        _, before = self.queries("/api/users/", self.admin)
+        for n in range(25):
+            User.objects.create_user(username=f"extra{n}@example.test", email=f"extra{n}@example.test")
+        _, after = self.queries("/api/users/", self.admin)
+        self.assertEqual(after, before)
+
+    def test_the_volunteer_list_still_shows_who_has_taken_part(self):
+        old = Event.objects.create(title="Jul 2024", is_active=False)
+        then = Shift.objects.create(
+            event=old, created_by=self.admin, title="Vakt", date=datetime.date(2024, 12, 24),
+            start_time=datetime.time(10), end_time=datetime.time(14),
+        )
+        Assignment.objects.create(oppgave_slot=make_slot(then, skill_name="Kjøkken", capacity=2), user=self.kari)
+        Assignment.objects.create(oppgave_slot=self.kitchen, user=self.kari)  # this year, not checked in yet
+        people, _ = self.queries("/api/users/", self.admin)
+        kari = next(p for p in people if p["id"] == self.kari.id)
+        self.assertEqual(kari["participation_years"], ["Jul 2024"])

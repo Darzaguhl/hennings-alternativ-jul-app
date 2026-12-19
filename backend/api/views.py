@@ -756,6 +756,11 @@ class UserViewSet(viewsets.ModelViewSet):
         # check-in staff, their own team for leaders, otherwise only yourself.
         # Filtering (rather than refusing) keeps /api/users/<own id>/ working.
         queryset = super().get_queryset()
+        if self.action == "list":
+            # For participation_years: all the placements at once, not one look-up per person.
+            queryset = queryset.prefetch_related(
+                Prefetch("assignments", queryset=attended(Assignment.objects.select_related("event")), to_attr="taken_part")
+            )
         if self.action in ("list", "retrieve", "profile") and not sees_everyone(self.request):
             return queryset.filter(pk__in=visible_ids(self.request))
         if self.action == "list":
