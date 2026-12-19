@@ -29,6 +29,16 @@ def signup_time() -> bool:
     return bool(event and event.signups_open) or event_time()
 
 
+class ClientAddressMixin:
+    """Which address a request comes from. Hosted, it passes through Cloudflare and the host's own relays,
+    so the forwarded-for chain that DRF uses by default can differ from one request to the next and each
+    one would be counted afresh. Cloudflare gives the visitor's own address in CF-Connecting-IP. Without
+    that header (local runs, tests) DRF's usual rule applies."""
+
+    def get_ident(self, request):
+        return request.META.get("HTTP_CF_CONNECTING_IP", "").strip() or super().get_ident(request)
+
+
 class BusyTimeMixin:
     """A limit shared by everyone behind one network address, such as the wifi at the venue: low on
     ordinary days, and the "<scope>_busy" rate while `busy()` says a crowd is expected."""
@@ -55,7 +65,7 @@ class EmailRateThrottle(SimpleRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": hashlib.sha256(ident.encode()).hexdigest()}
 
 
-class RegisterRateThrottle(BusyTimeMixin, AnonRateThrottle):
+class RegisterRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """Public self-registration, per address. Busy while signup is open: a household, a school class or
     a workplace may sign up from one address."""
 
@@ -63,14 +73,14 @@ class RegisterRateThrottle(BusyTimeMixin, AnonRateThrottle):
     busy = staticmethod(signup_time)
 
 
-class LoginRateThrottle(BusyTimeMixin, AnonRateThrottle):
+class LoginRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """Login attempts per address. At the venue everyone shares one, so this is only the outer limit;
     LoginAccountRateThrottle is what slows down guessing."""
 
     scope = "login"
 
 
-class LoginAccountRateThrottle(EmailRateThrottle):
+class LoginAccountRateThrottle(ClientAddressMixin, EmailRateThrottle):
     """Login attempts on one account from one address. The address is part of it so that someone else
     guessing cannot lock the real owner out."""
 
@@ -80,7 +90,7 @@ class LoginAccountRateThrottle(EmailRateThrottle):
         return f"{email}|{self.get_ident(request)}"
 
 
-class PasswordSetupRequestRateThrottle(BusyTimeMixin, AnonRateThrottle):
+class PasswordSetupRequestRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """The 'send me a password link' endpoint takes just an email and
     always responds the same way (see request_password_setup) -- without
     this, it's a free way to spam arbitrary inboxes or burn through the
@@ -95,7 +105,7 @@ class PasswordSetupEmailRateThrottle(EmailRateThrottle):
     scope = "password_setup_email"
 
 
-class PasswordSetupConfirmRateThrottle(BusyTimeMixin, AnonRateThrottle):
+class PasswordSetupConfirmRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """Redeeming a password-setup/reset token. The token itself is
     unguessable (128 bits), so this is about limiting scripted noise
     rather than brute-forcing it."""
@@ -112,14 +122,14 @@ class InventoryIdentifyRateThrottle(UserRateThrottle):
     scope = "inventory_identify"
 
 
-class DoorScreenRateThrottle(AnonRateThrottle):
+class DoorScreenRateThrottle(ClientAddressMixin, AnonRateThrottle):
     """The screens at the entrance poll for the next code every half minute. Per IP, and several
     tablets can share one venue address, so this only stops scripted noise."""
 
     scope = "door_screen"
 
 
-class MatScreenRateThrottle(AnonRateThrottle):
+class MatScreenRateThrottle(ClientAddressMixin, AnonRateThrottle):
     """The MatServ tablets poll for orders every few seconds, several behind one venue address. A secret link is
     needed anyway, so this only stops scripted noise."""
 
@@ -136,7 +146,7 @@ class FeedbackRateThrottle(UserRateThrottle):
         return True if request.method != "POST" else super().allow_request(request, view)
 
 
-class PlanLinkRateThrottle(AnonRateThrottle):
+class PlanLinkRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """The «Min plan» page is opened from an e-mail without logging in. Per IP; the tokens themselves cannot be
     guessed, so this only stops scripted noise."""
 

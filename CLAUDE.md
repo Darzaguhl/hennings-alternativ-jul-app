@@ -183,7 +183,8 @@ backend/
   days: 3 days before the active event's first vakt to the day after its last
   (registration: also while signup is open). A limit per **account** (login:
   e-mail and address; password link: e-mail) is the same all year. Counters are
-  in memory. The rest of the API relies on `IsAuthenticated` and isn't
+  in memory. "Address" means Cloudflare's `CF-Connecting-IP` (`ClientAddressMixin`;
+  give every new per-address limit that mixin). The rest of the API relies on `IsAuthenticated` and isn't
   separately throttled. A new public endpoint should probably get its own scope.
 - **Requests run side by side** (`gunicorn.conf.py`: one process, eight
   threads). Code that reads, decides and then saves must lock a row first
