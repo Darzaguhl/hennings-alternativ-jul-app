@@ -161,7 +161,9 @@ if not CORS_ALLOW_ALL_ORIGINS:
 # dj_database_url can't parse: ValueError: No support for '').
 _database_url = (os.environ.get("DATABASE_URL") or "").strip() or f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
 DATABASES = {
-    'default': dj_database_url.parse(_database_url, conn_max_age=600)
+    # Connections are kept for ten minutes, one per thread. The health check asks the database once per
+    # request whether a kept one is still alive, so one it has dropped is replaced instead of failing.
+    'default': dj_database_url.parse(_database_url, conn_max_age=600, conn_health_checks=True)
 }
 
 

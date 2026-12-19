@@ -97,7 +97,10 @@ class MeSerializer(UserSerializer):
         return data
 
     def get_participation_years(self, obj):
-        years = {a.event.year_label for a in attended(obj.assignments.select_related("event"))}
+        placements = getattr(obj, "taken_part", None)  # fetched for the whole list, see UserViewSet
+        if placements is None:
+            placements = attended(obj.assignments.select_related("event"))
+        years = {a.event.year_label for a in placements}
         return sorted(years)
 
 
