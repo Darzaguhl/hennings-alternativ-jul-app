@@ -1120,6 +1120,9 @@ class EventViewSet(viewsets.ModelViewSet):
                 "date": slot.shift.date,
                 "start_time": slot.shift.start_time,
                 "end_time": slot.shift.end_time,
+                "meal_start": slot.shift.meal_start,
+                "meal_end": slot.shift.meal_end,
+                "meal_note": slot.shift.meal_note,
                 "skill_name": slot.skill.name,
                 "is_flexible": slot.skill.is_flexible,
             }

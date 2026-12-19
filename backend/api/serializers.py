@@ -471,6 +471,9 @@ class ShiftSerializer(serializers.ModelSerializer):
             "criticality",
             "profile",
             "vakt_number",
+            "meal_start",
+            "meal_end",
+            "meal_note",
             "is_critical",
             "created_by",
             "is_led_by_viewer",
@@ -480,6 +483,16 @@ class ShiftSerializer(serializers.ModelSerializer):
             "is_full",
         ]
         read_only_fields = ["created_by"]
+
+    def validate(self, attrs):
+        # A break is a span: both ends or neither. It may cross midnight on a night vakt.
+        start = attrs.get("meal_start", getattr(self.instance, "meal_start", None))
+        end = attrs.get("meal_end", getattr(self.instance, "meal_end", None))
+        if (start is None) != (end is None):
+            raise serializers.ValidationError({"meal_end": ["Skriv både når matpausen starter og slutter."]})
+        if start is not None and start == end:
+            raise serializers.ValidationError({"meal_end": ["Matpausen kan ikke slutte når den starter."]})
+        return attrs
 
     def get_participants(self, obj):
         # Who has signed up is itself private: list only those the viewer may see.

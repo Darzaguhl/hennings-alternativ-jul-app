@@ -451,6 +451,10 @@ class Shift(models.Model):
         default=PROFILE_MEDIUM,
         help_text="How busy the vakt is. Sets the minimum and the wanted number per oppgave (see StaffingStandard).",
     )
+    # The food break on this vakt, told to the volunteers. Both times or neither.
+    meal_start = models.TimeField(null=True, blank=True)
+    meal_end = models.TimeField(null=True, blank=True)
+    meal_note = models.CharField(max_length=60, blank=True, help_text="What is served, e.g. «Pizza».")
     vakt_number = models.PositiveIntegerField(
         null=True,
         blank=True,
