@@ -164,6 +164,9 @@ class Event(models.Model):
         blank=True,
         help_text="Volunteer registration is closed after this time. Blank = no upper bound.",
     )
+    volunteer_info = models.TextField(
+        blank=True, max_length=4000, help_text="Practical information every volunteer should know, one point per line."
+    )
     checkin_code_rotates = models.BooleanField(
         default=True,
         help_text="On: the code shown at the door changes every half minute, so a photo of it stops working. "

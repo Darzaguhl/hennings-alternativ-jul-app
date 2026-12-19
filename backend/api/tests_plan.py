@@ -75,7 +75,7 @@ class ReadingThePlan(PlanBase):
         reply = self.get(token)
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(reply.data["first_name"], "Kari")
-        self.assertEqual(reply.data["event"], {"title": self.event.title})
+        self.assertEqual(reply.data["event"], {"title": self.event.title, "volunteer_info": ""})
         self.assertEqual([(p["skill_name"], p["shift_title"]) for p in reply.data["placements"]], [("Kjøkken", "Vakt 8")])
         self.assertEqual(reply["Cache-Control"], "no-store")
 
