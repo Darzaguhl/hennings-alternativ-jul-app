@@ -9,6 +9,8 @@ import uuid
 from django.core.files.base import ContentFile
 from PIL import Image, ImageOps
 
+from .storage_errors import storing
+
 log = logging.getLogger(__name__)
 
 SIDE = 512
@@ -60,7 +62,8 @@ def _delete_file(name, storage):
 def save(user, upload):
     data = _square(upload)
     old = user.avatar.name if user.avatar else ""
-    user.avatar.save(f"{uuid.uuid4().hex}.jpg", ContentFile(data), save=False)
+    with storing():
+        user.avatar.save(f"{uuid.uuid4().hex}.jpg", ContentFile(data), save=False)
     user.save(update_fields=["avatar"])
     _delete_file(old, user.avatar.storage)
 

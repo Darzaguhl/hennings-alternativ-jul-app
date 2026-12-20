@@ -313,3 +313,12 @@ if "test" in sys.argv:
 # a model on your own server) reads AI_OPENAI_COMPATIBLE_API_KEY, which a server of your own may not need.
 ANTHROPIC_API_KEY = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
 AI_OPENAI_COMPATIBLE_API_KEY = (os.environ.get("AI_OPENAI_COMPATIBLE_API_KEY") or "").strip()
+
+# Without this, a server error leaves only the "500" line in the log when DEBUG is off: Django sends the
+# traceback to e-mail addresses (ADMINS) that aren't set.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "loggers": {"django.request": {"handlers": ["console"], "level": "ERROR", "propagate": False}},
+}

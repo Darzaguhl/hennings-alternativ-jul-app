@@ -21,6 +21,7 @@ from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import notices
 from . import photos
+from .storage_errors import storing
 from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
@@ -2759,12 +2760,14 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
         direction = serializer.validated_data.get("direction", InventoryItem.DIRECTION_IN)
         if direction == InventoryItem.DIRECTION_OUT and not event.can_run(self.request.user):
             raise PermissionDenied("Only an admin can log inventory given out.")
-        serializer.save(logged_by=self.request.user)
+        with storing(), transaction.atomic():  # the photo goes to the bucket
+            serializer.save(logged_by=self.request.user)
 
     def perform_update(self, serializer):
         if not serializer.instance.event.can_run(self.request.user):
             raise PermissionDenied("Only an admin can edit inventory entries.")
-        serializer.save()
+        with storing(), transaction.atomic():
+            serializer.save()
 
     def perform_destroy(self, instance):
         if not instance.event.can_run(self.request.user):
