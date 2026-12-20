@@ -40,7 +40,7 @@ from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
-from .email import send_invite_email, send_password_setup_email
+from .email import send_access_removed_email, send_invite_email, send_password_setup_email
 from .models import (
     AbsenceExcuse,
     Assignment,
@@ -376,6 +376,8 @@ def accept_invite(request):
 
     with transaction.atomic():
         user = User.objects.filter(email__iexact=invite.email).first()
+        if invite.role == Membership.ROLE_OWNER and _no_room_for_owner(invite.event, besides=user):
+            return Response({"detail": TOO_MANY_OWNERS}, status=status.HTTP_400_BAD_REQUEST)
         if not user:
             user = User(username=invite.email, email=invite.email)
         user.set_password(password)
@@ -576,7 +578,38 @@ def _is_any_event_admin(user) -> bool:
 
     if not user.is_authenticated:
         return False
-    return Membership.objects.filter(user=user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]).exists()
+    return Membership.objects.current().filter(user=user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]).exists()
+
+
+def _check_new_leaders(serializer, event):
+    """Only ledere, admins and eiere can be made oppgaveleder. Call after the permission check."""
+    leaders = serializer.validated_data.get("leaders")
+    if not leaders:
+        return
+    had = set(serializer.instance.leaders.values_list("pk", flat=True)) if serializer.instance else set()
+    allowed = set(Membership.objects.filter(event=event, role__in=Membership.LEADING_ROLES).values_list("user_id", flat=True))
+    if any(u.pk not in had and u.pk not in allowed for u in leaders):
+        raise ValidationError({"leader_ids": ["Bare ledere, admin og eiere kan være oppgaveleder. Gi personen rollen «Leder» først."]})
+
+
+def _runs_any_event(user) -> bool:
+    """Eier, admin or leder of a current arrangement."""
+    return user.is_authenticated and Membership.objects.current().filter(user=user, role__in=Membership.LEADING_ROLES).exists()
+
+
+TOO_MANY_OWNERS = f"Det kan bare være {Membership.MAX_OWNERS} eiere. Fjern en av dem først."
+
+
+def _no_room_for_owner(event, *, besides=None, count_invites=False) -> bool:
+    """Whether another eier would be one too many. Locks the event, so call inside a transaction."""
+    Event.objects.select_for_update(no_key=True).get(pk=event.pk)
+    owners = Membership.objects.filter(event=event, role=Membership.ROLE_OWNER)
+    if besides is not None:
+        owners = owners.exclude(user=besides)
+    taken = owners.count()
+    if count_invites:
+        taken += sum(1 for i in Invite.objects.filter(event=event, role=Membership.ROLE_OWNER) if i.is_usable)
+    return taken >= Membership.MAX_OWNERS
 
 
 def _revoke_all_sessions_for(user) -> None:
@@ -689,7 +722,7 @@ def oppgave_history(request):
     a few years of real data exist -- with one or two, it's a rough
     starting point, not a forecast."""
 
-    if not _is_any_event_admin(request.user):
+    if not _runs_any_event(request.user):
         return Response({"detail": "Only an admin can view this."}, status=status.HTTP_403_FORBIDDEN)
 
     slots = OppgaveSlot.objects.select_related("event", "skill").annotate(
@@ -860,8 +893,12 @@ class EventViewSet(viewsets.ModelViewSet):
         # user could create an event and become its owner, which (via
         # _is_any_event_admin) was enough to self-escalate into reading and
         # editing every volunteer's private admin notes.
-        if not (self.request.user.is_staff or _is_any_event_admin(self.request.user)):
-            raise PermissionDenied("Only an existing admin can create a new event.")
+        # The creator becomes eier of the new arrangement, so only an eier may (or an admin would promote themselves).
+        owns = Membership.objects.filter(
+            user=self.request.user, role=Membership.ROLE_OWNER, event__is_rehearsal=False
+        ).exists()
+        if not (self.request.user.is_staff or owns):
+            raise PermissionDenied("Bare en eier kan opprette et nytt arrangement.")
         event = serializer.save(created_by=self.request.user)
         Membership.objects.get_or_create(event=event, user=self.request.user, role=Membership.ROLE_OWNER)
 
@@ -1199,7 +1236,7 @@ class EventViewSet(viewsets.ModelViewSet):
         attendance_excuse)."""
 
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can see attendance."}, status=status.HTTP_403_FORBIDDEN)
 
         records = attendance_records([event.pk])
@@ -1254,7 +1291,7 @@ class EventViewSet(viewsets.ModelViewSet):
         takes the excuse back. Admin only."""
 
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can excuse an absence."}, status=status.HTTP_403_FORBIDDEN)
 
         try:
@@ -1737,7 +1774,7 @@ class EventViewSet(viewsets.ModelViewSet):
         """«Publiser»: tell every volunteer whose placement is new, changed or removed since last time, by
         e-mail (and a notification for those with the app). Only the differences are sent."""
         event = self.get_object()
-        if not event.is_checkin_staff(request.user):
+        if not event.can_publish(request.user):
             return Response({"detail": "Only staff can publish."}, status=status.HTTP_403_FORBIDDEN)
         publication = publishing.publish(event, request.user)
         if publication is None:
@@ -1983,6 +2020,9 @@ class EventViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         try:
             with transaction.atomic():
+                newcomer = serializer.validated_data["user"]
+                if requested_role == Membership.ROLE_OWNER and _no_room_for_owner(event, besides=newcomer):
+                    return Response({"detail": TOO_MANY_OWNERS}, status=status.HTTP_400_BAD_REQUEST)
                 membership = serializer.save(event=event)
         except IntegrityError:
             return Response({"detail": "This user already has that role."}, status=status.HTTP_400_BAD_REQUEST)
@@ -2017,7 +2057,13 @@ class EventViewSet(viewsets.ModelViewSet):
                 )
 
         removed_user = membership.user
+        removed_role = membership.role
         membership.delete()
+        if removed_role in Membership.LEADING_ROLES and not event.can_run(removed_user):
+            for slot in OppgaveSlot.objects.filter(event=event, shift__date__gte=timezone.localdate(), leaders=removed_user):
+                slot.leaders.remove(removed_user)
+        if removed_role in (Membership.ROLE_OWNER, Membership.ROLE_ADMIN) and removed_user != request.user:
+            send_access_removed_email(removed_user, event, removed_role)
         # Their role here is gone, but any session issued while they still
         # had it stays valid otherwise -- cut it off rather than leaving
         # that to chance.
@@ -2053,7 +2099,10 @@ class EventViewSet(viewsets.ModelViewSet):
         if requested_role not in dict(Membership.ROLE_CHOICES):
             return Response({"detail": "Invalid role"}, status=status.HTTP_400_BAD_REQUEST)
 
-        invite = Invite.objects.create(event=event, email=email, role=requested_role, invited_by=request.user)
+        with transaction.atomic():
+            if requested_role == Membership.ROLE_OWNER and _no_room_for_owner(event, count_invites=True):
+                return Response({"detail": TOO_MANY_OWNERS}, status=status.HTTP_400_BAD_REQUEST)
+            invite = Invite.objects.create(event=event, email=email, role=requested_role, invited_by=request.user)
         send_invite_email(invite)
         return Response(InviteSerializer(invite, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
@@ -2393,7 +2442,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"], url_path="assignments")
     def assignments(self, request, pk=None):
         shift = self.get_object()
-        is_admin = shift.event.is_admin(request.user)
+        is_admin = shift.event.can_run(request.user)
         if not (is_admin or shift.is_led_by(request.user)):
             return Response(
                 {"detail": "Only an admin or an oppgave leader on this vakt can view assignments."},
@@ -2431,6 +2480,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         shift = serializer.validated_data["shift"]
         if not shift.event.is_admin(self.request.user):
             raise PermissionDenied("Only an admin can add oppgave slots.")
+        _check_new_leaders(serializer, shift.event)
         serializer.save()
 
     def perform_update(self, serializer):
@@ -2441,6 +2491,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         # as perform_create/perform_destroy.
         if not serializer.instance.shift.event.is_admin(self.request.user):
             raise PermissionDenied("Only an admin can edit oppgave slots.")
+        _check_new_leaders(serializer, serializer.instance.event)
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -2670,17 +2721,17 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         event = serializer.validated_data["event"]
         direction = serializer.validated_data.get("direction", InventoryItem.DIRECTION_IN)
-        if direction == InventoryItem.DIRECTION_OUT and not event.is_admin(self.request.user):
+        if direction == InventoryItem.DIRECTION_OUT and not event.can_run(self.request.user):
             raise PermissionDenied("Only an admin can log inventory given out.")
         serializer.save(logged_by=self.request.user)
 
     def perform_update(self, serializer):
-        if not serializer.instance.event.is_admin(self.request.user):
+        if not serializer.instance.event.can_run(self.request.user):
             raise PermissionDenied("Only an admin can edit inventory entries.")
         serializer.save()
 
     def perform_destroy(self, instance):
-        if not instance.event.is_admin(self.request.user):
+        if not instance.event.can_run(self.request.user):
             raise PermissionDenied("Only an admin can delete inventory entries.")
         instance.delete()
 

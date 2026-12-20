@@ -24,7 +24,7 @@ from .models import (
     X1Signup,
 )
 from .placement import attended
-from .privacy import can_see, sees_everyone
+from .privacy import can_see, sees_everyone, sees_private_details
 from .staffing import table
 
 User = get_user_model()
@@ -92,8 +92,10 @@ class MeSerializer(UserSerializer):
         data = super().to_representation(obj)
         request = self.context.get("request")
         # A leader needs to reach their team, not know where they live.
-        if request is not None and request.user.is_authenticated and request.user != obj and not sees_everyone(request):
-            data.update(address="", birthdate=None, about="", participation_years=[])
+        if request is not None and request.user.is_authenticated and request.user != obj and not sees_private_details(request):
+            data.update(address="", birthdate=None, about="")
+            if not sees_everyone(request):
+                data["participation_years"] = []
         return data
 
     def get_participation_years(self, obj):
@@ -361,6 +363,8 @@ class EventSerializer(serializers.ModelSerializer):
             return Membership.ROLE_OWNER
         if obj.is_admin(user):
             return Membership.ROLE_ADMIN
+        if obj.can_run(user):
+            return "leder"
         if obj.is_checkin_staff(user):
             return Membership.ROLE_CHECKIN_STAFF
         if obj.oppgave_slots.filter(leaders=user).exists():

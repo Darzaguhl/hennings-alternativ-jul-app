@@ -1,3 +1,4 @@
+import datetime
 import uuid
 
 from django.conf import settings
@@ -284,10 +285,38 @@ class Event(models.Model):
             return True
         return self.memberships.filter(user=user, role=Membership.ROLE_ADMIN).exists()
 
+    def can_run(self, user) -> bool:
+        """Runs the event: eier, admin or leder. Changing its setup still takes is_admin."""
+        if not user.is_authenticated:
+            return False
+        return self.memberships.filter(user=user, role__in=Membership.LEADING_ROLES).exists()
+
     def is_checkin_staff(self, user) -> bool:
+        if not user.is_authenticated:
+            return False
+        roles = (*Membership.LEADING_ROLES, Membership.ROLE_CHECKIN_STAFF)
+        return self.memberships.filter(user=user, role__in=roles).exists()
+
+    def can_publish(self, user) -> bool:
+        """Publishing writes to everyone: admins and koordinators, not ledere."""
         if self.is_admin(user):
             return True
-        return self.memberships.filter(user=user, role=Membership.ROLE_CHECKIN_STAFF).exists()
+        return user.is_authenticated and self.memberships.filter(user=user, role=Membership.ROLE_CHECKIN_STAFF).exists()
+
+
+class MembershipQuerySet(models.QuerySet):
+    def current(self):
+        """The roles that still give access to people and data across the system. A role goes with its
+        arrangement: it counts while that one is active, being prepared, or finished less than 90 days ago.
+        An eier's does not run out, so someone can always set up the next one."""
+        cutoff = timezone.localdate() - datetime.timedelta(days=Membership.LASTS_DAYS)
+        vakter = Shift.objects.filter(event=models.OuterRef("event"))
+        return self.filter(
+            models.Q(event__is_active=True)
+            | models.Q(models.Exists(vakter.filter(date__gte=cutoff)))
+            | (models.Q(created_at__date__gte=cutoff) & ~models.Q(models.Exists(vakter)))
+            | models.Q(role=Membership.ROLE_OWNER, event__is_rehearsal=False)
+        )
 
 
 class Membership(models.Model):
@@ -303,9 +332,12 @@ class Membership(models.Model):
     ROLE_OWNER = "owner"
     ROLE_ADMIN = "admin"
     ROLE_CHECKIN_STAFF = "checkin_staff"
+    # Runs the event like an admin, but changes nothing in its setup; can be oppgaveleder.
+    ROLE_LEDER = "leder"
     ROLE_CHOICES = (
         (ROLE_OWNER, "Owner"),
         (ROLE_ADMIN, "Admin"),
+        (ROLE_LEDER, "Leder"),
         (ROLE_CHECKIN_STAFF, "Check-in staff"),
     )
 
@@ -313,6 +345,12 @@ class Membership(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="event_memberships")
     role = models.CharField(max_length=20, choices=ROLE_CHOICES)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MembershipQuerySet.as_manager()
+
+    MAX_OWNERS = 2
+    LASTS_DAYS = 90
+    LEADING_ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_LEDER)  # who may be oppgaveleder
 
     class Meta:
         unique_together = ("event", "user", "role")

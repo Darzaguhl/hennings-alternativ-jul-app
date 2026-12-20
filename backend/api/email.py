@@ -35,6 +35,7 @@ def send_invite_email(invite) -> bool:
     invited = {
         Membership.ROLE_OWNER: "som eier",
         Membership.ROLE_ADMIN: "som admin",
+        Membership.ROLE_LEDER: "som leder",
         Membership.ROLE_CHECKIN_STAFF: "som koordinator",
     }[invite.role]
     payload = {
@@ -64,6 +65,40 @@ def send_invite_email(invite) -> bool:
             return 200 <= response.status < 300
     except urllib.error.URLError as exc:
         logger.error("Failed to send invite email to %s: %s", invite.email, exc)
+        return False
+
+
+def send_access_removed_email(user, event, role) -> bool:
+    """Tell an eier or admin that their access was taken away, so it never happens unnoticed. Never raises."""
+
+    import html
+
+    if not user.email or is_invented(user.email):
+        return True
+    if not settings.RESEND_API_KEY:
+        logger.info("RESEND_API_KEY not set; skipping access-removed e-mail.")
+        return True
+    what = {"owner": "eier", "admin": "admin"}[role]
+    payload = {
+        "from": settings.RESEND_FROM_EMAIL,
+        "to": [user.email],
+        "subject": f"Tilgangen din er endret — {event.title}",
+        "html": (
+            f"<p>Hei!</p><p>Du er ikke lenger {what} for {html.escape(event.title)}.</p>"
+            f"<p>Er dette en feil, ta kontakt med en eier.</p>"
+        ),
+    }
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return 200 <= response.status < 300
+    except urllib.error.URLError as exc:
+        logger.error("Failed to send access-removed e-mail: %s", exc)
         return False
 
 

@@ -1,6 +1,8 @@
 """Who may see whose details.
 
-- Admins and check-in staff see everyone: they run the roster and the door.
+- Eiere, admins and check-in staff see everyone: they run the roster and the door.
+- Ledere see everyone's name, phone and e-mail, but not where they live or when they were born.
+- A role counts only for a current arrangement (see Membership.current).
 - An oppgave leader sees their own team: the people signed up for, or placed
   on, an oppgave they lead in the active arrangement.
 - Everyone else sees only themselves. Where another person has to be shown at
@@ -9,7 +11,8 @@
 
 from .models import Assignment, Membership, ShiftSignup
 
-STAFF_ROLES = [Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF]
+STAFF_ROLES = [Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF, Membership.ROLE_LEDER]
+PRIVATE_DETAIL_ROLES = [Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF]
 
 
 def _scope(request):
@@ -19,7 +22,7 @@ def _scope(request):
         user = request.user
         if not user.is_authenticated:
             scope = (False, frozenset())
-        elif Membership.objects.filter(user=user, role__in=STAFF_ROLES).exists():
+        elif Membership.objects.current().filter(user=user, role__in=STAFF_ROLES).exists():
             scope = (True, frozenset())
         else:
             ids = {user.pk}
@@ -34,6 +37,16 @@ def _scope(request):
 
 def sees_everyone(request) -> bool:
     return _scope(request)[0]
+
+
+def sees_private_details(request) -> bool:
+    """Address, birthdate and what someone wrote about themselves."""
+    known = getattr(request, "_private_scope", None)
+    if known is None:
+        user = request.user
+        known = user.is_authenticated and Membership.objects.current().filter(user=user, role__in=PRIVATE_DETAIL_ROLES).exists()
+        request._private_scope = known
+    return known
 
 
 def can_see(request, user_id) -> bool:

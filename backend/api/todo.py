@@ -124,8 +124,10 @@ def build(event, user):
         short = [v for v in vakter if v["level"] == "short"]
         add("short", len(short), NORMAL, short[0]["id"] if short else None)
         new, changed, removed = publishing.diff(event)
-        add("unpublished", len({c.user_id for c in new + changed + removed}), NORMAL, first_with("unpublished"))
-        add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
+        if event.can_publish(user):
+            add("unpublished", len({c.user_id for c in new + changed + removed}), NORMAL, first_with("unpublished"))
+        if event.is_admin(user):  # appointing oppgaveledere is part of the setup
+            add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
         add("work_unowned", packages["unowned"], NORMAL)
 
     items.sort(key=lambda item: item["severity"] != URGENT)  # urgent first, otherwise as listed
