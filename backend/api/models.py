@@ -18,7 +18,7 @@ class Skill(models.Model):
     # can be used for anything.
     TAG_COLOURS = [
         ("hvit", "Hvit"), ("gul", "Gul"), ("oransje", "Oransje"), ("rød", "Rød"), ("rosa", "Rosa"),
-        ("lilla", "Lilla"), ("blå", "Blå"), ("turkis", "Turkis"), ("grønn", "Grønn"), ("brun", "Brun"),
+        ("lilla", "Lilla"), ("lyseblå", "Lyseblå"), ("blå", "Blå"), ("turkis", "Turkis"), ("grønn", "Grønn"), ("brun", "Brun"),
         ("grå", "Grå"), ("svart", "Svart"),
     ]
     color = models.CharField(max_length=20, blank=True, choices=TAG_COLOURS, help_text="Name tag colour.")
