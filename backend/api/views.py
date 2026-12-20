@@ -20,6 +20,7 @@ from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import notices
+from . import photos
 from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
@@ -813,7 +814,32 @@ class UserViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         if instance != self.request.user and not _is_any_event_admin(self.request.user):
             raise PermissionDenied("You can only delete your own account.")
+        photos.remove(instance)
         instance.delete()
+
+    @action(detail=True, methods=["post", "delete"], url_path="photo")
+    def photo(self, request, pk=None):
+        """A leder's own profile picture: POST it as `photo`, DELETE to take it away. An admin may take
+        someone else's away, never put one there."""
+        person = self.get_object()
+        own = person.pk == request.user.pk
+        if request.method == "DELETE":
+            if not (own or _is_any_event_admin(request.user)):
+                raise PermissionDenied("Du kan bare fjerne ditt eget bilde.")
+            photos.remove(person)
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        if not own:
+            raise PermissionDenied("Du kan bare laste opp ditt eget bilde.")
+        if not _runs_any_event(request.user):
+            raise PermissionDenied("Bare ledere, admin og eiere har profilbilde.")
+        upload = request.FILES.get("photo")
+        if upload is None:
+            return Response({"detail": "Velg et bilde."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            photos.save(person, upload)
+        except photos.PhotoError as err:
+            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"photo": photos.url(person, request)})
 
     @action(detail=False, methods=["post"], url_path="me/delete")
     def delete_me(self, request):
@@ -1192,6 +1218,15 @@ class EventViewSet(viewsets.ModelViewSet):
             ]
             return sorted(n for n in names if n)
 
+        def leader_cards(row):
+            """The same people, with their picture if they have one."""
+            cards = [
+                {"name": f"{u.first_name} {u.last_name}".strip(), "photo": photos.url(u, request)}
+                for u in row.oppgave_slot.leaders.all()
+                if u.pk != request.user.pk
+            ]
+            return sorted((c for c in cards if c["name"]), key=lambda c: c["name"])
+
         # The vakt a check-in would be for now, if it is one of theirs.
         current = choose_vakt(event, request.user)
         if current and not (
@@ -1216,6 +1251,7 @@ class EventViewSet(viewsets.ModelViewSet):
                         **entry(a),
                         "on_station": a.on_station_at is not None or not event.station_checkin,
                         "leaders": leaders_of(a),
+                        "leader_cards": leader_cards(a),
                     }
                     for a in mine(Assignment)
                     if a.shift_id in arrived_on
@@ -1539,7 +1575,7 @@ class EventViewSet(viewsets.ModelViewSet):
         event = self.get_object()
         if not _can_view_pool(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
-        return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user)))
+        return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user), request=request))
 
     @action(detail=True, methods=["post"], url_path="help")
     def ask_for_help(self, request, pk=None):

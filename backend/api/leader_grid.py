@@ -6,6 +6,7 @@ in a row, so each leader's longest stretch is worked out too, for a soft
 warning (Event.warn_consecutive_shifts). Names only, no contact details.
 """
 
+from . import photos
 from .inarow import _short, runs
 from .models import OppgaveSlot, Shift
 from .staffing import needs, table
@@ -15,7 +16,7 @@ def _name(user):
     return f"{user.first_name} {user.last_name}".strip() or "Uten navn"
 
 
-def leader_grid(event, viewer, *, can_edit):
+def leader_grid(event, viewer, *, can_edit, request=None):
     shifts = list(Shift.objects.filter(event=event).order_by("date", "start_time"))
     ordered = [s.pk for s in shifts]
     slots = list(
@@ -70,7 +71,7 @@ def leader_grid(event, viewer, *, can_edit):
                     "min": needs(slot, standards, shift)["minimum"],
                     "max": slot.capacity,
                     "leaders": [
-                        {"id": u.pk, "name": _name(u), "run": summary[u.pk]["run_of"][shift.pk]}
+                        {"id": u.pk, "name": _name(u), "run": summary[u.pk]["run_of"][shift.pk], "photo": photos.url(u, request)}
                         for u in sorted(slot.leaders.all(), key=lambda u: (_name(u).lower(), u.pk))
                     ],
                 }
