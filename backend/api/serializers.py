@@ -24,6 +24,7 @@ from .models import (
     X1Signup,
 )
 from .placement import attended
+from . import photos
 from .privacy import can_see, sees_everyone, sees_private_details
 from .staffing import table
 
@@ -84,9 +85,10 @@ class MeSerializer(UserSerializer):
     field."""
 
     participation_years = serializers.SerializerMethodField()
+    photo = serializers.SerializerMethodField()
 
     class Meta(UserSerializer.Meta):
-        fields = UserSerializer.Meta.fields + ["phone", "address", "birthdate", "about", "participation_years"]
+        fields = UserSerializer.Meta.fields + ["phone", "address", "birthdate", "about", "participation_years", "photo"]
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
@@ -97,6 +99,9 @@ class MeSerializer(UserSerializer):
             if not sees_everyone(request):
                 data["participation_years"] = []
         return data
+
+    def get_photo(self, obj):
+        return photos.url(obj, self.context.get("request"))
 
     def get_participation_years(self, obj):
         placements = getattr(obj, "taken_part", None)  # fetched for the whole list, see UserViewSet

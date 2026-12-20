@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import CheckinSection from "../../../components/CheckinSection";
 import PlacementFeedback from "../../../components/PlacementFeedback";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
@@ -107,7 +107,17 @@ export default function TodayScreen() {
               <Text style={text.muted}>
                 {a.shift_title} · {timeRange(a.start_time, a.end_time)}
               </Text>
-              {a.leaders && a.leaders.length > 0 ? (
+              {a.leader_cards && a.leader_cards.length > 0 ? (
+                <View style={styles.row}>
+                  <Text style={text.label}>{a.leader_cards.length === 1 ? "LEDER" : "LEDERE"}</Text>
+                  {a.leader_cards.map((leader) => (
+                    <View key={leader.name} style={styles.leader}>
+                      {leader.photo ? <Image source={{ uri: leader.photo }} style={styles.leaderPhoto} /> : null}
+                      <Text style={text.strong}>{leader.name}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : a.leaders && a.leaders.length > 0 ? (
                 <Text style={text.strong}>
                   {a.leaders.length === 1 ? "Leder" : "Ledere"}: {a.leaders.join(", ")}
                 </Text>
@@ -200,4 +210,6 @@ const styles = StyleSheet.create({
   highlight: { borderColor: theme.accent, borderWidth: 2 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   row: { gap: 2 },
+  leader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  leaderPhoto: { width: 40, height: 40, borderRadius: 20 },
 });

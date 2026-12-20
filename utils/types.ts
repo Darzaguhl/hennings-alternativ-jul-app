@@ -48,6 +48,8 @@ export interface ScheduleEntry {
   on_station?: boolean;
   // Only on assignments, which are only listed once checked in: who leads this oppgave on this vakt (names only).
   leaders?: string[];
+  // The same people, with a picture if they have one.
+  leader_cards?: { name: string; photo: string | null }[];
 }
 
 // Where they were told they are placed, when the plan was published. Not the live plan, which is a draft
