@@ -60,9 +60,18 @@ client (greying out a vakt that can't be combined, say) are only there to help t
 | Door screen link | the check-in code only | tablet at the entrance |
 | MatServ screen link | one job (serving, kitchen or runner) | tablets during food service |
 
-Roles are **per event**, not per person: owner, admin and check-in staff are memberships; a leader is
-someone set as leader of an oppgave on a vakt. Admins and check-in staff see everyone, leaders see their
-own team, everyone else sees only themselves (`backend/api/privacy.py`). The link tokens are stored as
+Roles are **per event**, not per person. They are memberships:
+
+| Role | May |
+|---|---|
+| Eier (at most two) | everything; only an eier makes or removes eiere and admins |
+| Admin | run the event and change its setup |
+| Leder | run the event, but change no setup, publish nothing and see no donors, notes, addresses or birthdates |
+| Koordinator (check-in staff) | the door, planning and publishing |
+
+A leder, admin or eier can be made oppgaveleder of an oppgave on a vakt. A role gives access only while
+its arrangement is active, being prepared, or less than 90 days over; an eier's does not run out.
+Everyone else sees only themselves (`backend/api/privacy.py`). The link tokens are stored as
 hashes, expire, and can't be used as a login.
 
 ## The core data

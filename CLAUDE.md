@@ -186,6 +186,10 @@ backend/
   in memory. "Address" means Cloudflare's `CF-Connecting-IP` (`ClientAddressMixin`;
   give every new per-address limit that mixin). The rest of the API relies on `IsAuthenticated` and isn't
   separately throttled. A new public endpoint should probably get its own scope.
+- **Roles:** `Event.is_admin` (eier, admin) guards the setup; `can_run` adds leder, for running the event;
+  `is_checkin_staff` adds koordinator; `can_publish` is admin or koordinator. A new endpoint needs one of
+  these on purpose. Checks that aren't about one event use `Membership.objects.current()`, never
+  `Membership.objects`, so a role runs out with its arrangement.
 - **Requests run side by side** (`gunicorn.conf.py`: one process, eight
   threads). Code that reads, decides and then saves must lock a row first
   (`select_for_update(no_key=True)` inside `transaction.atomic`) or rely on a

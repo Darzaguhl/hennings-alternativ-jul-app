@@ -3,7 +3,7 @@ import datetime
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Assignment, EventCheckIn, ShiftSignup, User
+from .models import Assignment, EventCheckIn, Membership, ShiftSignup, User
 from .tests import make_event, make_slot
 
 
@@ -30,14 +30,15 @@ class OppgaveLeaderTests(TestCase):
         return self.client
 
     def _make_leader(self):
+        """An oppgaveleder with no event-wide role: what the oppgave alone lets a person do."""
+        self.kitchen.leaders.add(self.kitchen_leader)
+
+    def test_admin_sets_leaders_on_an_oppgave(self):
+        Membership.objects.create(event=self.event, user=self.kitchen_leader, role=Membership.ROLE_LEDER)
         response = self._as(self.admin).patch(
             f"/api/oppgave-slots/{self.kitchen.id}/", {"leader_ids": [self.kitchen_leader.id]}, format="json"
         )
         self.assertEqual(response.status_code, 200)
-        return response
-
-    def test_admin_sets_leaders_on_an_oppgave(self):
-        response = self._make_leader()
         self.assertEqual([u["email"] for u in response.data["leaders"]], ["kl@example.com"])
         self.assertTrue(self.kitchen.is_led_by(self.kitchen_leader))
         self.assertFalse(self.hosting.is_led_by(self.kitchen_leader))

@@ -117,6 +117,8 @@ def build(creator):
 
         people = [_person(i, rng) for i in range(PEOPLE)]
         leaders = people[:LEADERS]
+        for person in leaders:  # only ledere can be oppgaveleder
+            Membership.objects.get_or_create(event=event, user=person, role=Membership.ROLE_LEDER)
 
         shifts, slots = [], {}
         for number, (offset, length, profile, critical) in enumerate(LAYOUT, start=1):

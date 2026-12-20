@@ -2327,19 +2327,18 @@ class OwnerRoleTests(TestCase):
         refresh_response = APIClient().post("/api/token/refresh/", {"refresh": str(refresh)}, format="json")
         self.assertNotEqual(refresh_response.status_code, 200)
 
-    def test_admin_creating_a_new_event_becomes_its_owner(self):
-        """perform_create still grants the creator an owner Membership on
-        the new event -- this now additionally requires the creator to
-        already be an admin/owner of an existing event (see
-        test_plain_user_cannot_create_an_event)."""
+    def test_an_owner_creating_a_new_event_becomes_its_owner(self):
+        """perform_create grants the creator an owner Membership on the new event, so only an owner
+        may: otherwise an admin would make themselves owner."""
 
         client = APIClient()
         client.force_authenticate(user=self.granted_admin)
+        self.assertEqual(client.post("/api/events/", {"title": "Alternativ Jul 2027"}, format="json").status_code, 403)
+
+        Membership.objects.create(event=self.event, user=self.granted_admin, role=Membership.ROLE_OWNER)
         response = client.post("/api/events/", {"title": "Alternativ Jul 2027"}, format="json")
         self.assertEqual(response.status_code, 201)
-        event_id = response.data["id"]
-        membership = Membership.objects.get(event_id=event_id, user=self.granted_admin)
-        self.assertEqual(membership.role, Membership.ROLE_OWNER)
+        self.assertTrue(Membership.objects.filter(event_id=response.data["id"], user=self.granted_admin, role=Membership.ROLE_OWNER).exists())
 
     def test_plain_user_cannot_create_an_event(self):
         """A user with no admin/owner Membership anywhere can't create an

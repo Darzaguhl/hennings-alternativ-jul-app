@@ -30,6 +30,7 @@ class InviteEmailWordingTests(SimpleTestCase):
         expected = {
             Membership.ROLE_OWNER: "som eier",
             Membership.ROLE_ADMIN: "som admin",
+            Membership.ROLE_LEDER: "som leder",
             Membership.ROLE_CHECKIN_STAFF: "som koordinator",
         }
         self.assertEqual(set(expected), {role for role, _ in Membership.ROLE_CHOICES})
