@@ -4752,7 +4752,9 @@ class CrmImportTests(TestCase):
 
         self.assertGreater(report["lines"]["created"], 400)
         self.assertLess(len(large), 150, f"{len(large)} queries for {report['lines']['created']} lines")
-        self.assertLess(len(large) - len(small), 12)  # 150 more rows cost almost nothing extra
+        # 150 more rows cost almost nothing extra. SQLite allows 999 values in one insert, so the many columns on a
+        # line split a bulk insert into a query per ~30 rows there (Postgres does it in one); per row would be 150+.
+        self.assertLess(len(large) - len(small), 30)
 
     def test_reimporting_never_overwrites_edits_made_in_the_crm(self):
         self._import()
