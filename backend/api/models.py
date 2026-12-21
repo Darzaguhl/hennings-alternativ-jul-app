@@ -199,6 +199,15 @@ class Event(models.Model):
     )
     ai_model = models.CharField(max_length=100, blank=True, help_text="Blank = the provider's default model.")
     ai_base_url = models.CharField(max_length=200, blank=True, help_text="For an OpenAI-compatible provider: https://…/v1")
+    SIGNUP_MAIL_CHOICES = (("off", "Av"), ("assisted", "Forslag, ett klikk"), ("autonomous", "Selvstendig"))
+    signup_mail_mode = models.CharField(
+        max_length=10,
+        choices=SIGNUP_MAIL_CHOICES,
+        default="assisted",
+        help_text="What the AI does with mail from volunteers about their signup (api/signup_mail.py). Assisted: it "
+        "proposes, a person clicks. Autonomous: it also does avmeldinger and simple changes itself when the mail is "
+        "clear, and tells the volunteer.",
+    )
     station_checkin = models.BooleanField(
         default=False,
         help_text="Off: someone who has checked in at the door and been placed counts as at their station. "
@@ -1720,6 +1729,11 @@ class DonorMessage(models.Model):
     STATUS_CHOICES = ((STATUS_NEW, "Ny"), (STATUS_HANDLED, "Ferdig"), (STATUS_DISMISSED, "Avvist"))
     AI_PENDING, AI_DONE, AI_FAILED, AI_OFF = "pending", "done", "failed", "off"
     AI_CHOICES = ((AI_PENDING, "Venter"), (AI_DONE, "Sortert"), (AI_FAILED, "Mislyktes"), (AI_OFF, "Av"))
+    # Whose mail it is, decided when it is sorted: the AI calls a mail about signing up for a vakt «frivillig», and it then
+    # goes to the signup list in Planlegging and is left out of the donor inbox.
+    TOPIC_DONOR, TOPIC_VOLUNTEER = "donor", "volunteer"
+    TOPIC_VOLUNTEER_CATEGORY = "frivillig"  # the AI category that makes a mail a volunteer's
+    TOPIC_CHOICES = ((TOPIC_DONOR, "Giver"), (TOPIC_VOLUNTEER, "Frivillig"))
     # In = a donor wrote to us. Out = we wrote to a donor (a copy of mail we sent): kept as history only, so it is
     # never sorted by the AI and never waits as «new».
     DIR_IN, DIR_OUT = "in", "out"
@@ -1727,6 +1741,13 @@ class DonorMessage(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES, default=DIR_IN)
+    topic = models.CharField(max_length=9, choices=TOPIC_CHOICES, default=TOPIC_DONOR, db_index=True)
+    volunteer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+        help_text="The registered volunteer a signup mail is from (the sender's address matches exactly one).",
+    )
+    signup_plan = models.JSONField(default=dict, blank=True, help_text="What the AI proposes doing about a signup mail: a suggestion.")
+    signup_result = models.JSONField(default=dict, blank=True, help_text="What was done about it, by whom, and whether it was undone.")
     to_email = models.CharField(max_length=254, blank=True, help_text="Who a sent message went to (the donor's address).")
     received_at = models.DateTimeField(default=timezone.now)
     source = models.CharField(max_length=8, choices=SOURCE_CHOICES, default=SOURCE_PASTED)

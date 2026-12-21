@@ -149,6 +149,16 @@ def sort(message_id):
             "next_action_date": data["next_action_date"],
         }
         message.ai_model = result.model
+        if data["category"] == DonorMessage.TOPIC_VOLUNTEER_CATEGORY:
+            message.save()
+            from . import signup_mail  # not at the top: it needs the views, which need this module
+
+            signup_mail.route(message, event)
+            return
+        # Not about a signup (any more): it belongs with the donors.
+        message.topic = DonorMessage.TOPIC_DONOR
+        if message.donor_id is None:
+            message.donor = match_donor(message.from_email, message.organisation)
         message.save()
     except Exception:  # noqa: BLE001 -- sorting must never lose the message itself
         log.warning("Could not sort donor message %s", message_id, exc_info=True)
@@ -162,6 +172,19 @@ def draft_reply(message, instruction=""):
     if event is None:
         raise AIError("disabled", "Det finnes ikke noe aktivt arrangement å hente AI-innstillingene fra.")
     first = (message.from_name or "").strip().split(" ")[0] if message.from_name else ""
+    if message.topic == DonorMessage.TOPIC_VOLUNTEER:
+        context = {
+            "first_name": first,
+            "summary": (message.signup_plan or {}).get("summary") or message.ai_summary,
+            "subject": message.subject,
+            "body": clean_body(message.body),
+            "instruction": (instruction or "").strip()[:300],
+        }
+        result = run_task(event, "draft_volunteer_reply", context)
+        message.draft_instruction = context["instruction"]
+        message.draft_subject, message.draft_body = result.data["subject"], result.data["body"]
+        message.save(update_fields=["draft_instruction", "draft_subject", "draft_body"])
+        return message
     context = {
         "donor": message.donor.name if message.donor else message.organisation,
         "history": history(message.donor),

@@ -29,7 +29,7 @@ from .crm_serializers import (
     PlanLineSerializer,
     line_cost,
 )
-from . import donor_inbox
+from . import donor_inbox, signup_mail
 from .ai import AIError
 from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine
 from .views import _is_any_event_admin
@@ -207,6 +207,9 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         donor = self.request.query_params.get("donor")
         if donor:
             queryset = queryset.filter(donor_id=donor)
+        topic = self.request.query_params.get("topic")
+        if topic in dict(DonorMessage.TOPIC_CHOICES):
+            queryset = queryset.filter(topic=topic)
         return queryset
 
     def perform_create(self, serializer):
@@ -237,6 +240,29 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         message.ai_status = DonorMessage.AI_PENDING
         message.save(update_fields=["ai_status"])
         donor_inbox.start_sorting(message)
+        return Response(self.get_serializer(message).data)
+
+    @action(detail=True, methods=["post"], url_path="apply")
+    def apply_signup(self, request, pk=None):
+        """POST {actions: [index, …]}: do the chosen actions of a signup mail's plan (all or nothing), and tell the volunteer."""
+        message = self.get_object()
+        indexes = request.data.get("actions")
+        if not isinstance(indexes, list):
+            raise ValidationError({"actions": "Velg hvilke handlinger som skal utføres."})
+        try:
+            signup_mail.apply(message, indexes, actor=request.user)
+        except signup_mail.SignupRefused as err:
+            raise ValidationError({"detail": str(err)})
+        return Response(self.get_serializer(message).data)
+
+    @action(detail=True, methods=["post"], url_path="undo")
+    def undo_signup(self, request, pk=None):
+        """Take back what was done about a signup mail (all or nothing), and tell the volunteer."""
+        message = self.get_object()
+        try:
+            signup_mail.undo(message, actor=request.user)
+        except signup_mail.SignupRefused as err:
+            raise ValidationError({"detail": str(err)})
         return Response(self.get_serializer(message).data)
 
     @action(detail=True, methods=["post"], url_path="draft")
