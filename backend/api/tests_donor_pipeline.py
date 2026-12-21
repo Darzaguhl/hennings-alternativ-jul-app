@@ -1,0 +1,128 @@
+"""The donor pipeline: the new statuses, the working lists, and how declined lines are treated."""
+import datetime
+from unittest import mock
+
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from .crm import pipeline_queryset, suggest_for_line
+from .models import Donor, Event, FoodItem, Membership, PlanLine, User
+
+
+def line(item_name="Poteter", year=2026, donor=None, **fields):
+    item, _ = FoodItem.objects.get_or_create(name=item_name)
+    return PlanLine.objects.create(year=year, item=item, donor=donor, **fields)
+
+
+class WorkingListTests(TestCase):
+    def setUp(self):
+        self.today = datetime.date(2026, 12, 21)
+        self.donor = Donor.objects.create(name="Mat AS")
+
+    def names(self, view):
+        return sorted(pipeline_queryset(view, PlanLine.objects.all(), self.today).values_list("item__name", flat=True))
+
+    def test_pickups_today_are_the_ones_we_fetch_today_that_have_not_arrived(self):
+        at = timezone.make_aware(datetime.datetime(2026, 12, 21, 9, 30))
+        line("Poteter", status="pickup_booked", pickup_from=at, pickup_to=at + datetime.timedelta(hours=2))
+        line("Gulrøtter", status="pickup_booked", pickup_from=at + datetime.timedelta(days=1))
+        line("Løk", status="delivered", pickup_from=at)  # already arrived
+        line("Eple", status="confirmed", delivery_date=self.today, delivery_mode="pickup")
+        line("Pære", status="confirmed", delivery_date=self.today, delivery_mode="delivery")  # they bring it
+        self.assertEqual(self.names("pickups_today"), ["Eple", "Poteter"])
+
+    def test_a_pickup_window_late_in_the_evening_counts_for_the_local_day(self):
+        line("Sent", status="pickup_booked", pickup_from=timezone.make_aware(datetime.datetime(2026, 12, 21, 23, 30)))
+        self.assertEqual(self.names("pickups_today"), ["Sent"])
+
+    def test_no_next_step_finds_where_a_gift_has_gone_quiet(self):
+        line("Stille", status="asked")
+        line("Dialog", status="discussing")
+        line("Med steg", status="asked", next_action="Ring på mandag")
+        line("Med dato", status="discussing", next_action_on=self.today)
+        line("Med henting", status="pickup_booked", pickup_from=timezone.now())
+        line("Ikke spurt", status="planned")  # the plan view shows these
+        line("Mottatt", status="delivered")
+        line("Nei", status="declined")
+        self.assertEqual(self.names("no_next_step"), ["Dialog", "Stille"])
+
+    def test_to_thank_and_to_account_follow_what_has_arrived(self):
+        line("A", status="delivered")
+        line("B", status="delivered", thanked_on=self.today)
+        line("C", status="delivered", accounted_on=self.today)
+        line("D", status="confirmed")
+        self.assertEqual(self.names("to_thank"), ["A", "C"])
+        self.assertEqual(self.names("to_account"), ["A", "B"])
+
+
+class DeclinedTests(TestCase):
+    def test_a_declined_line_is_not_a_dropped_one(self):
+        no = line("Kaffe", year=2025, status="declined", quantity_requested=50, unit="kg")
+        gone = line("Te", year=2025, status="cancelled", quantity_requested=50, unit="kg")
+        self.assertEqual(suggest_for_line(no).quantity, 50)  # ask again next year
+        self.assertEqual(suggest_for_line(gone).quantity, 0)
+
+
+class PipelineApiTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="eier", email="eier@example.test")
+        self.leder = User.objects.create_user(username="leder", email="leder@example.test")
+        event = Event.objects.create(title="Jul", is_active=True)
+        Membership.objects.create(event=event, user=self.owner, role=Membership.ROLE_OWNER)
+        Membership.objects.create(event=event, user=self.leder, role=Membership.ROLE_LEDER)
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        self.donor = Donor.objects.create(name="Mat AS")
+
+    def test_the_new_fields_are_saved_and_a_line_can_go_through_the_whole_way(self):
+        item = FoodItem.objects.create(name="Poteter")
+        created = self.client.post("/api/plan-lines/", {
+            "year": 2026, "item": item.id, "donor": self.donor.id, "status": "discussing", "kind": "goods",
+            "estimated_value": "4000.00", "needs_cold": True, "expiry_date": "2026-12-30",
+            "next_action": "Bekreft hentetid", "next_action_on": "2026-12-22",
+        }, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        url = f"/api/plan-lines/{created.data['id']}/"
+        booked = self.client.patch(url, {
+            "status": "pickup_booked", "pickup_from": "2026-12-23T09:00:00+01:00", "pickup_to": "2026-12-23T11:00:00+01:00",
+            "pickup_address": "Storgata 1", "pickup_driver": "Per", "pickup_vehicle": "Varebil",
+        }, format="json")
+        self.assertEqual((booked.status_code, booked.data["status"], booked.data["pickup_driver"]), (200, "pickup_booked", "Per"))
+        done = self.client.patch(url, {"status": "delivered", "accounted_on": "2026-12-24", "thanked_on": "2026-12-24"}, format="json")
+        self.assertEqual((done.status_code, done.data["thanked_on"]), (200, "2026-12-24"))
+
+    def test_a_pickup_window_cannot_end_before_it_starts(self):
+        item = FoodItem.objects.create(name="Poteter")
+        bad = self.client.post("/api/plan-lines/", {
+            "year": 2026, "item": item.id, "pickup_from": "2026-12-23T11:00:00+01:00", "pickup_to": "2026-12-23T09:00:00+01:00",
+        }, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("pickup_to", bad.data)
+
+    def test_the_lists_and_their_counts(self):
+        line("Stille", status="asked", donor=self.donor)
+        line("Mottatt", status="delivered", donor=self.donor)
+        with mock.patch("api.crm.timezone.localdate", return_value=datetime.date(2026, 12, 21)):
+            quiet = self.client.get("/api/plan-lines/?view=no_next_step&year=2026")
+            summary = self.client.get("/api/crm/summary/?year=2026")
+        self.assertEqual([row["item_name"] for row in quiet.data], ["Stille"])
+        self.assertEqual(summary.data["pipeline"], {"pickups_today": 0, "no_next_step": 1, "to_thank": 1, "to_account": 1})
+        self.assertEqual(self.client.get("/api/plan-lines/?view=nonsense").status_code, 400)
+
+    def test_declined_lines_are_left_out_of_the_years_numbers_and_the_donors_record(self):
+        line("Ja", status="delivered", donor=self.donor)
+        line("Nei", status="declined", donor=self.donor)
+        summary = self.client.get("/api/crm/summary/?year=2026")
+        self.assertEqual((summary.data["lines"], summary.data["by_status"]), (1, {"delivered": 1}))
+        donor = self.client.get(f"/api/donors/{self.donor.id}/")
+        self.assertEqual(donor.data["years"][0]["lines"], 1)
+
+    def test_a_booked_pickup_counts_as_promised_and_missing_if_the_year_is_over(self):
+        line("Ute", year=2020, status="pickup_booked", donor=self.donor)
+        years = self.client.get(f"/api/donors/{self.donor.id}/").data["years"]
+        self.assertEqual((years[0]["confirmed"], years[0]["missing"]), (1, ["Ute"]))
+
+    def test_leder_still_has_no_access(self):
+        self.client.force_authenticate(self.leder)
+        self.assertEqual(self.client.get("/api/plan-lines/?view=to_thank").status_code, 403)

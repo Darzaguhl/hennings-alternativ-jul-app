@@ -72,7 +72,7 @@ def history(donor) -> str:
         return ""
     this_year = timezone.localdate().year
     lines = (
-        PlanLine.objects.filter(donor=donor, year__gte=this_year - 2, status__in=[PlanLine.STATUS_CONFIRMED, PlanLine.STATUS_DELIVERED])
+        PlanLine.objects.filter(donor=donor, year__gte=this_year - 2, status__in=PlanLine.PROMISED_STATUSES)
         .select_related("item")
         .order_by("-year", "item__name")[:8]
     )

@@ -67,10 +67,12 @@ class PlanLineSerializer(serializers.ModelSerializer):
         model = PlanLine
         fields = [
             "id", "year", "item", "item_name", "category", "new_item_name", "new_item_category",
-            "donor", "donor_name", "via_donor", "via_donor_name", "status",
+            "donor", "donor_name", "via_donor", "via_donor_name", "status", "kind", "estimated_value",
             "unit", "quantity_requested", "quantity_confirmed", "quantity_received", "quantity_note",
             "acquisition", "unit_price", "price_note", "estimated_cost",
             "delivery_date", "delivery_mode",
+            "pickup_from", "pickup_to", "pickup_address", "pickup_driver", "pickup_vehicle", "needs_cold", "expiry_date",
+            "next_action", "next_action_on", "accounted_on", "thanked_on",
             "outcome", "outcome_source", "leftover_quantity", "ran_out_note", "comment", "next_year_note",
             "updated_at",
         ]
@@ -95,6 +97,11 @@ class PlanLineSerializer(serializers.ModelSerializer):
             attrs["item"] = item
         attrs.pop("new_item_name", None)
         attrs.pop("new_item_category", None)
+
+        start = attrs["pickup_from"] if "pickup_from" in attrs else (instance.pickup_from if instance else None)
+        end = attrs["pickup_to"] if "pickup_to" in attrs else (instance.pickup_to if instance else None)
+        if start and end and end < start:
+            raise serializers.ValidationError({"pickup_to": "Hentetiden kan ikke slutte før den begynner."})
 
         year = attrs.get("year", instance.year if instance else None)
         donor = attrs["donor"] if "donor" in attrs else (instance.donor if instance else None)
@@ -153,15 +160,15 @@ class DonorSerializer(serializers.ModelSerializer):
         measure of whether this donor delivered what it promised."""
         by_year = {}
         for line in self._lines(obj):
-            if line.status == PlanLine.STATUS_CANCELLED:
+            if line.status in (PlanLine.STATUS_CANCELLED, PlanLine.STATUS_DECLINED):
                 continue
             row = by_year.setdefault(line.year, {"year": line.year, "lines": 0, "confirmed": 0, "delivered": 0, "missing": []})
             row["lines"] += 1
-            if line.status in (PlanLine.STATUS_CONFIRMED, PlanLine.STATUS_DELIVERED):
+            if line.status in PlanLine.PROMISED_STATUSES:
                 row["confirmed"] += 1
             if line.status == PlanLine.STATUS_DELIVERED:
                 row["delivered"] += 1
-            elif line.status == PlanLine.STATUS_CONFIRMED and line.year < date.today().year:
+            elif line.status in (PlanLine.STATUS_CONFIRMED, PlanLine.STATUS_PICKUP_BOOKED) and line.year < date.today().year:
                 row["missing"].append(line.item.name)
         return sorted(by_year.values(), key=lambda r: -r["year"])
 
@@ -172,7 +179,7 @@ class DonorSerializer(serializers.ModelSerializer):
         lines = self._lines(obj)
         if lines:
             newest = max(line.year for line in lines)
-            open_lines = [l for l in lines if l.year == newest and l.status in (PlanLine.STATUS_PLANNED, PlanLine.STATUS_ASKED)]
+            open_lines = [l for l in lines if l.year == newest and l.status in (PlanLine.STATUS_PLANNED, PlanLine.STATUS_ASKED, PlanLine.STATUS_DISCUSSING)]
             if open_lines and newest >= date.today().year:
                 reasons.append(f"{len(open_lines)} linje(r) ikke bekreftet for {newest}")
         return reasons
