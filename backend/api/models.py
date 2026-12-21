@@ -1393,6 +1393,28 @@ class DonorContact(models.Model):
         return f"{self.name or self.email} @ {self.donor}"
 
 
+class DonorNote(models.Model):
+    """A note about contact with a donor that did not come in as a message: a call, a meeting, a word in passing.
+    It is what lets the donor's history show the whole story and not only what arrived by mail. Admin-only, and
+    deleted with the donor."""
+
+    KIND_NOTE, KIND_CALL, KIND_MEETING, KIND_EMAIL = "note", "call", "meeting", "email"
+    KIND_CHOICES = ((KIND_NOTE, "Notat"), (KIND_CALL, "Samtale"), (KIND_MEETING, "Møte"), (KIND_EMAIL, "E-post"))
+
+    donor = models.ForeignKey(Donor, on_delete=models.CASCADE, related_name="contact_notes")
+    occurred_on = models.DateField(default=datetime.date.today, help_text="When the contact happened.")
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES, default=KIND_NOTE)
+    text = models.TextField(max_length=2000)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-occurred_on", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} {self.occurred_on} @ {self.donor}"
+
+
 class FoodItem(models.Model):
     """What we plan for, independent of year and supplier ("Bacon",
     "Kransekake") -- the thing forecasts follow across years."""
