@@ -324,6 +324,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signups_open",
             "station_checkin",
             "checkin_code_rotates",
+            "checkin_closes_after",
             "rating_visibility",
             "max_oppgaver_per_vakt",
             "max_consecutive_shifts",
@@ -345,6 +346,7 @@ class EventSerializer(serializers.ModelSerializer):
             "warn_consecutive_shifts": {"min_value": 1},
             "x1_min_shifts": {"min_value": 1},
             "volunteer_info": {"max_length": 4000},
+            "checkin_closes_after": {"min_value": 0, "max_value": 720},
         }
 
     def create(self, validated_data):
