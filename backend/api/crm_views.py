@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from .crm import forecast, guest_totals, plan_year
+from .crm import PIPELINE_VIEWS, forecast, guest_totals, pipeline_counts, pipeline_queryset, plan_year
 from .crm_import import ImportError_, import_workbook
 from .crm_serializers import (
     DonorContactSerializer,
@@ -238,6 +238,10 @@ class PlanLineViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(**{field: params[param]})
         if params.get("search"):
             queryset = queryset.filter(Q(item__name__icontains=params["search"]) | Q(donor__name__icontains=params["search"]))
+        if params.get("view"):
+            if params["view"] not in PIPELINE_VIEWS:
+                raise ValidationError({"view": "Unknown list."})
+            queryset = pipeline_queryset(params["view"], queryset)
         return queryset
 
 
@@ -279,7 +283,7 @@ def crm_summary(request):
     """GET ?year=: headline numbers for one year's plan, plus which years exist."""
     years = sorted(set(PlanLine.objects.values_list("year", flat=True)), reverse=True)
     year = _year_param(request, default=years[0] if years else 0)
-    lines = list(PlanLine.objects.filter(year=year).exclude(status=PlanLine.STATUS_CANCELLED).select_related("item"))
+    lines = list(PlanLine.objects.filter(year=year).exclude(status__in=(PlanLine.STATUS_CANCELLED, PlanLine.STATUS_DECLINED)).select_related("item"))
     by_status = Counter(line.status for line in lines)
     by_acquisition = Counter(line.acquisition for line in lines)
     cost = sum((c for c in (line_cost(line) for line in lines) if c is not None), Decimal("0"))
@@ -297,6 +301,7 @@ def crm_summary(request):
             "estimated_cost": cost,
             "unpriced_purchase_lines": unpriced,
             "outcomes": dict(outcomes),
+            "pipeline": pipeline_counts(PlanLine.objects.filter(year=year)),
             "guests": guest_totals().get(year),
         }
     )

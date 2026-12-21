@@ -1423,18 +1423,35 @@ class PlanLine(models.Model):
     comments (outcome_source) that someone should confirm.
     """
 
+    # The way a gift goes: planned -> asked -> discussing -> confirmed -> pickup booked -> delivered ("Mottatt"),
+    # then it is accounted for and thanked (dates below, not statuses, so they can happen in either order).
+    # cancelled = we drop it; declined = the donor said no this year ("ask again next year"): it is left out of this
+    # year's numbers like a cancelled one, but a next year's plan still carries it over, which a cancelled one is not.
     STATUS_PLANNED = "planned"
     STATUS_ASKED = "asked"
+    STATUS_DISCUSSING = "discussing"
     STATUS_CONFIRMED = "confirmed"
+    STATUS_PICKUP_BOOKED = "pickup_booked"
     STATUS_DELIVERED = "delivered"
     STATUS_CANCELLED = "cancelled"
+    STATUS_DECLINED = "declined"
     STATUS_CHOICES = (
         (STATUS_PLANNED, "Planned"),
         (STATUS_ASKED, "Asked"),
+        (STATUS_DISCUSSING, "In discussion"),
         (STATUS_CONFIRMED, "Confirmed"),
+        (STATUS_PICKUP_BOOKED, "Pickup booked"),
         (STATUS_DELIVERED, "Delivered"),
         (STATUS_CANCELLED, "Cancelled"),
+        (STATUS_DECLINED, "Declined"),
     )
+    # Still on its way: not arrived and not off the table.
+    OPEN_STATUSES = (STATUS_PLANNED, STATUS_ASKED, STATUS_DISCUSSING, STATUS_CONFIRMED, STATUS_PICKUP_BOOKED)
+    # Said yes: what the donor promised.
+    PROMISED_STATUSES = (STATUS_CONFIRMED, STATUS_PICKUP_BOOKED, STATUS_DELIVERED)
+
+    KIND_GOODS, KIND_CASH, KIND_SERVICE = "goods", "cash", "service"
+    KIND_CHOICES = ((KIND_GOODS, "Goods"), (KIND_CASH, "Cash"), (KIND_SERVICE, "Service"))
 
     ACQ_GIFT = "gift"
     ACQ_PURCHASE = "purchase"
@@ -1476,7 +1493,12 @@ class PlanLine(models.Model):
         related_name="lines_arranged",
         help_text="Someone who arranged it for us (e.g. 'Mills via Roy'): the donor is Mills, this is Roy's company.",
     )
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PLANNED)
+    status = models.CharField(max_length=14, choices=STATUS_CHOICES, default=STATUS_PLANNED)
+    kind = models.CharField(max_length=7, choices=KIND_CHOICES, default=KIND_GOODS)
+    estimated_value = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text="What it is worth in NOK (a rough figure; for cash, the amount), for the donor's receipt and the books.",
+    )
 
     unit = models.CharField(max_length=20, blank=True)
     quantity_requested = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
@@ -1492,6 +1514,20 @@ class PlanLine(models.Model):
 
     delivery_date = models.DateField(null=True, blank=True)
     delivery_mode = models.CharField(max_length=10, choices=MODE_CHOICES, default=MODE_UNKNOWN)
+    # The pickup, when we fetch it: a time window, where, who and in what, and what the load needs.
+    pickup_from = models.DateTimeField(null=True, blank=True)
+    pickup_to = models.DateTimeField(null=True, blank=True)
+    pickup_address = models.CharField(max_length=200, blank=True)
+    pickup_driver = models.CharField(max_length=100, blank=True)
+    pickup_vehicle = models.CharField(max_length=100, blank=True)
+    needs_cold = models.BooleanField(default=False)
+    expiry_date = models.DateField(null=True, blank=True, help_text="Best before, for fresh goods.")
+
+    # What happens next, in words and by when, so nothing sits without a next step.
+    next_action = models.CharField(max_length=200, blank=True)
+    next_action_on = models.DateField(null=True, blank=True)
+    accounted_on = models.DateField(null=True, blank=True, help_text="When it was entered in the books.")
+    thanked_on = models.DateField(null=True, blank=True, help_text="When the donor was thanked.")
 
     outcome = models.CharField(max_length=14, choices=OUTCOME_CHOICES, blank=True)
     outcome_source = models.CharField(max_length=10, blank=True)

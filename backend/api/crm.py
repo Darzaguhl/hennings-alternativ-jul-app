@@ -16,7 +16,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
+from django.utils import timezone
 
 from .models import GuestCount, PlanLine
 
@@ -412,3 +413,42 @@ def plan_year(target_year, expected_guests=None):
             else:
                 existing += 1
     return {"created": created, "existing": existing, "skipped_dropped": skipped}
+
+
+# --- The pipeline: what needs doing about the gifts ---------------------------------------------------------------
+
+PIPELINE_VIEWS = ("pickups_today", "no_next_step", "to_thank", "to_account")
+
+
+def pipeline_queryset(view, queryset, today=None):
+    """One of the working lists, from a queryset of PlanLines:
+
+    - pickups_today: something we fetch today (a pickup window that starts today; else a delivery date of today
+      where the plan is that we fetch it), not yet arrived.
+    - no_next_step: asked, in discussion, confirmed or with a pickup booked, but nothing written for what happens
+      next and no date or pickup set: where a gift goes quiet. (Lines only planned, not yet asked, are not here:
+      the plan view already shows those.)
+    - to_thank: arrived (or paid) and the donor has not been thanked.
+    - to_account: arrived and not yet entered in the books.
+    """
+    today = today or timezone.localdate()
+    if view == "pickups_today":
+        return queryset.filter(status__in=PlanLine.OPEN_STATUSES).filter(
+            Q(pickup_from__date=today)
+            | Q(pickup_from__isnull=True, delivery_date=today, delivery_mode=PlanLine.MODE_PICKUP)
+        )
+    if view == "no_next_step":
+        return queryset.filter(
+            status__in=(PlanLine.STATUS_ASKED, PlanLine.STATUS_DISCUSSING, PlanLine.STATUS_CONFIRMED, PlanLine.STATUS_PICKUP_BOOKED),
+            next_action="", next_action_on__isnull=True, pickup_from__isnull=True, delivery_date__isnull=True,
+        )
+    if view == "to_thank":
+        return queryset.filter(status=PlanLine.STATUS_DELIVERED, thanked_on__isnull=True)
+    if view == "to_account":
+        return queryset.filter(status=PlanLine.STATUS_DELIVERED, accounted_on__isnull=True)
+    raise ValueError(view)
+
+
+def pipeline_counts(queryset, today=None):
+    return {view: pipeline_queryset(view, queryset, today).count() for view in PIPELINE_VIEWS}
+
