@@ -1,0 +1,124 @@
+"""The two ways a message gets into the donor inbox without a person pasting it in:
+
+- the public form on the website («Tilby en gave»), open to anyone, so it has a spam trap, per-address and
+  per-e-mail limits and needs consent;
+- the feed from the shared mailbox (post@), which only whoever holds the token can use.
+
+Both only add a message. Nothing is sent back, and nothing about a donor changes without a person doing it."""
+
+import hmac
+import re
+from html import unescape
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from django.utils.html import strip_tags
+from rest_framework import permissions, serializers, status
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
+from rest_framework.response import Response
+
+from . import donor_inbox
+from .models import DonorMessage
+from .throttling import DonorIngestRateThrottle, DonorOfferEmailRateThrottle, DonorOfferRateThrottle
+
+# Automatic mail is not a donor writing to us: out-of-office replies and bounces.
+_AUTOMATIC = re.compile(
+    r"^\s*(automatisk svar|automatic reply|auto:|autosvar|out of office|fravær|undeliverable|delivery status notification|"
+    r"returned mail|mail delivery (failed|subsystem))",
+    re.I,
+)
+
+
+class DonorOfferSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    email = serializers.EmailField(max_length=254)
+    organisation = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    phone = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
+    what = serializers.CharField(max_length=3000)
+    consent = serializers.BooleanField()
+
+    def validate_consent(self, value):
+        if value is not True:
+            raise serializers.ValidationError("Du må godta at vi lagrer opplysningene for at vi kan kontakte deg.")
+        return value
+
+    def validate_what(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Fortell oss hva du vil gi.")
+        return value.strip()
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([DonorOfferRateThrottle, DonorOfferEmailRateThrottle])
+def donor_offer(request):
+    """POST {name, email, organisation?, phone?, what, consent, website}: someone offers a gift. `website` is a
+    field people never see: a robot fills it in, and then it looks like it worked and nothing is saved."""
+    if str(request.data.get("website") or "").strip():
+        return Response({"ok": True}, status=status.HTTP_201_CREATED)
+    serializer = DonorOfferSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    donor_inbox.intake(
+        DonorMessage.SOURCE_FORM,
+        body=data["what"], subject=f"Gave via nettsiden: {data['organisation'] or data['name']}",
+        from_name=data["name"], from_email=data["email"], organisation=data["organisation"], phone=data["phone"],
+    )
+    return Response({"ok": True}, status=status.HTTP_201_CREATED)
+
+
+def plain_text(html):
+    """The text of an HTML mail: line breaks kept, tags and entities gone."""
+    html = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", html or "")
+    return re.sub(r"\n{3,}", "\n\n", unescape(strip_tags(html))).strip()
+
+
+class IngestSerializer(serializers.Serializer):
+    message_id = serializers.CharField(max_length=200)
+    from_email = serializers.CharField(max_length=254, required=False, allow_blank=True, default="")
+    from_name = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
+    subject = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+    body = serializers.CharField(max_length=200000, required=False, allow_blank=True, default="")
+    body_html = serializers.CharField(max_length=500000, required=False, allow_blank=True, default="")
+    received_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([DonorIngestRateThrottle])
+def donor_inbox_ingest(request):
+    """POST with `Authorization: Bearer <DONOR_INBOX_INGEST_TOKEN>` and {message_id, from_email, from_name, subject,
+    body | body_html, received_at}: one mail from the shared mailbox. The same message_id twice is added once, so a
+    flow that runs again does no harm. Mail from our own domains and automatic replies are left out."""
+    token = settings.DONOR_INBOX_INGEST_TOKEN
+    if not token:
+        return Response({"detail": "Not enabled."}, status=status.HTTP_404_NOT_FOUND)
+    scheme, _, given = request.headers.get("Authorization", "").partition(" ")
+    if scheme != "Bearer" or not hmac.compare_digest(given.strip().encode(), token.encode()):
+        return Response({"detail": "Wrong token."}, status=status.HTTP_401_UNAUTHORIZED)
+
+    serializer = IngestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    domain = data["from_email"].strip().lower().rsplit("@", 1)[-1]
+    if domain in settings.DONOR_INBOX_OWN_DOMAINS:
+        return Response({"ignored": "own"})
+    if _AUTOMATIC.match(data["subject"]):
+        return Response({"ignored": "automatic"})
+    body = data["body"].strip() or plain_text(data["body_html"])
+    if not body:
+        return Response({"ignored": "empty"})
+    if DonorMessage.objects.filter(source=DonorMessage.SOURCE_FEED, external_id=data["message_id"]).exists():
+        return Response({"duplicate": True})
+    try:
+        with transaction.atomic():
+            message = donor_inbox.intake(
+                DonorMessage.SOURCE_FEED, body=body, subject=data["subject"], from_name=data["from_name"],
+                from_email=data["from_email"], external_id=data["message_id"], received_at=data["received_at"] or timezone.now(),
+            )
+    except IntegrityError:  # the same mail arrived twice at once
+        return Response({"duplicate": True})
+    return Response({"id": message.id}, status=status.HTTP_201_CREATED)

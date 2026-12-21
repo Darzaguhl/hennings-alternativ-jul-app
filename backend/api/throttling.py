@@ -151,3 +151,23 @@ class PlanLinkRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     guessed, so this only stops scripted noise."""
 
     scope = "plan"
+
+
+class DonorOfferRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The public form for offering a gift, per address: it ends up in the inbox of the people who run the
+    arrangement and is read by the AI, so scripted noise is kept out."""
+
+    scope = "donor_offer"
+
+
+class DonorOfferEmailRateThrottle(EmailRateThrottle):
+    """Offers from one e-mail address, from wherever they are sent."""
+
+    scope = "donor_offer_email"
+
+
+class DonorIngestRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The feed from the mailbox. It needs its token anyway; this only stops guessing and runaway loops."""
+
+    scope = "donor_ingest"
+

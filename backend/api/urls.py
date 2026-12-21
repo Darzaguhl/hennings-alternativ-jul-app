@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework import routers
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from .donor_intake_views import donor_inbox_ingest, donor_offer
 from .crm_views import (
     DonorContactViewSet, DonorMessageViewSet, DonorNoteViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
     crm_forecast, crm_import, crm_plan_year, crm_summary,
@@ -77,6 +78,8 @@ urlpatterns = [
     path('crm/forecast/', crm_forecast, name='crm-forecast'),
     path('crm/plan-year/', crm_plan_year, name='crm-plan-year'),
     path('crm/summary/', crm_summary, name='crm-summary'),
+    path('crm/inbox/ingest/', donor_inbox_ingest, name='donor-inbox-ingest'),
+    path('public/donor-offer/', donor_offer, name='donor-offer'),
     path('crm/import/', crm_import, name='crm-import'),
     # The Azure sign-in (Google, Apple, Meta, e-mail code) -- see api/social_views.py.
     path('auth/social/providers/', social_providers, name='social-providers'),
