@@ -168,6 +168,9 @@ class Event(models.Model):
     volunteer_info = models.TextField(
         blank=True, max_length=4000, help_text="Practical information every volunteer should know, one point per line."
     )
+    checkin_opens_before = models.PositiveSmallIntegerField(
+        default=45, help_text="Minutes before a vakt starts that check-in opens (usually 30-45)."
+    )
     checkin_closes_after = models.PositiveSmallIntegerField(
         null=True, blank=True,
         help_text="Minutes after a vakt starts that check-in closes. Blank = open until the vakt ends. Once it is "
@@ -498,6 +501,9 @@ class Shift(models.Model):
         help_text="How busy the vakt is. Sets the minimum and the wanted number per oppgave (see StaffingStandard).",
     )
     # The food break on this vakt, told to the volunteers. Both times or neither.
+    # Check-in times for this vakt alone, e.g. a busy one like vakt 5. Blank = the event's.
+    checkin_opens_before = models.PositiveSmallIntegerField(null=True, blank=True)
+    checkin_closes_after = models.PositiveSmallIntegerField(null=True, blank=True)
     meal_start = models.TimeField(null=True, blank=True)
     meal_end = models.TimeField(null=True, blank=True)
     meal_note = models.CharField(max_length=60, blank=True, help_text="What is served, e.g. «Pizza».")

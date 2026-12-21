@@ -324,6 +324,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signups_open",
             "station_checkin",
             "checkin_code_rotates",
+            "checkin_opens_before",
             "checkin_closes_after",
             "rating_visibility",
             "max_oppgaver_per_vakt",
@@ -346,6 +347,7 @@ class EventSerializer(serializers.ModelSerializer):
             "warn_consecutive_shifts": {"min_value": 1},
             "x1_min_shifts": {"min_value": 1},
             "volunteer_info": {"max_length": 4000},
+            "checkin_opens_before": {"min_value": 0, "max_value": 240},
             "checkin_closes_after": {"min_value": 0, "max_value": 720},
         }
 
@@ -465,6 +467,8 @@ class PublicEventSerializer(serializers.ModelSerializer):
             "x1_min_core_shifts",
             "x1_core_first",
             "x1_core_last",
+            # Shown on the signup page («Innsjekk starter … minutter før»).
+            "checkin_opens_before",
         ]
         read_only_fields = fields
 
@@ -491,6 +495,8 @@ class ShiftSerializer(serializers.ModelSerializer):
             "criticality",
             "profile",
             "vakt_number",
+            "checkin_opens_before",
+            "checkin_closes_after",
             "meal_start",
             "meal_end",
             "meal_note",
@@ -503,6 +509,10 @@ class ShiftSerializer(serializers.ModelSerializer):
             "is_full",
         ]
         read_only_fields = ["created_by"]
+        extra_kwargs = {
+            "checkin_opens_before": {"min_value": 0, "max_value": 240},
+            "checkin_closes_after": {"min_value": 0, "max_value": 720},
+        }
 
     def validate(self, attrs):
         # A break is a span: both ends or neither. It may cross midnight on a night vakt.
