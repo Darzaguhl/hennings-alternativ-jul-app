@@ -12,12 +12,24 @@ EARLY = datetime.timedelta(minutes=45)
 
 def window(shift):
     """When a vakt can be checked in to: from EARLY before it starts until it
-    ends. A night vakt ends the next day."""
+    closes (Event.checkin_closes_after minutes after the start, else until it
+    ends). A night vakt ends the next day."""
     start = timezone.make_aware(datetime.datetime.combine(shift.date, shift.start_time))
     end = timezone.make_aware(datetime.datetime.combine(shift.date, shift.end_time))
     if end <= start:
         end += datetime.timedelta(days=1)
+    minutes = shift.event.checkin_closes_after
+    if minutes is not None:
+        end = min(end, start + datetime.timedelta(minutes=minutes))
     return start - EARLY, end
+
+
+def is_closed(shift, now=None) -> bool:
+    """Whether check-in has been closed on purpose. Only when the event sets a closing time: otherwise a
+    vakt is never closed, and those who never came become «ikke møtt» when the day is over."""
+    if shift.event.checkin_closes_after is None:
+        return False
+    return (now or timezone.localtime()) >= window(shift)[1]
 
 
 def running_or_today(event, now=None):

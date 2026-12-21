@@ -24,11 +24,12 @@ a volunteer who withdrew in time is not a no-show, and an excused absence
 drops out of the rate entirely.
 """
 
+import datetime
 from collections import defaultdict
 
 from django.utils import timezone
 
-from .models import AbsenceExcuse, Assignment, Commendation, EventCheckIn, Rating, ShiftSignup, StandingOverride
+from .models import AbsenceExcuse, Assignment, Commendation, EventCheckIn, Rating, Shift, ShiftSignup, StandingOverride
 
 NO_SHOW_THRESHOLD = 0.25
 
@@ -47,13 +48,28 @@ STATUS_EXCUSED = "excused"
 STATUS_WALK_IN = "walk_in"
 
 
-def attendance_records(event_ids, today=None):
+def _closed_and_open(event_ids, today, now):
+    """Among the vakter of yesterday and today in events that close check-in: those closed by now, and those of
+    yesterday (a night vakt) that are still open."""
+    from . import checkin
+
+    shifts = Shift.objects.filter(
+        event_id__in=event_ids,
+        date__in=[today - datetime.timedelta(days=1), today],
+        event__checkin_closes_after__isnull=False,
+    ).select_related("event")
+    closed = {s.pk for s in shifts if s.date == today and checkin.is_closed(s, now)}
+    still_open = {s.pk for s in shifts if s.date < today and not checkin.is_closed(s, now)}
+    return closed, still_open
+
+
+def attendance_records(event_ids, today=None, now=None):
     """One record per (vakt, person) who signed up for it, was placed on it or
     checked in to it, with a status:
 
       attended  -- signed up (or placed) and checked in to that vakt
       walk_in   -- checked in without having signed up
-      no_show   -- signed up, the day is past, and they never checked in
+      no_show   -- signed up, the day is past (or check-in on that vakt has closed), and they never checked in
       excused   -- as no_show, but an admin has excused the absence
       upcoming  -- signed up for today or later and not (yet) checked in
 
@@ -63,6 +79,7 @@ def attendance_records(event_ids, today=None):
 
     today = today or timezone.localdate()
     event_ids = list(event_ids)
+    closed, still_open = _closed_and_open(event_ids, today, now or timezone.localtime())
 
     excuses = {
         (event_id, user_id, date, shift_id): note
@@ -99,7 +116,7 @@ def attendance_records(event_ids, today=None):
         excuse = excuses.get((event_id, user_id, date, shift_id), excuses.get((event_id, user_id, date, None)))
         if info["checked_in"]:
             status = STATUS_ATTENDED if signed_up else STATUS_WALK_IN
-        elif date >= today:
+        elif date > today or (date == today and shift_id not in closed) or shift_id in still_open:
             status = STATUS_UPCOMING
         elif excuse is not None:
             status = STATUS_EXCUSED

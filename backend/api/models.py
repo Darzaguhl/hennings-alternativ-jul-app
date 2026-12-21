@@ -168,6 +168,11 @@ class Event(models.Model):
     volunteer_info = models.TextField(
         blank=True, max_length=4000, help_text="Practical information every volunteer should know, one point per line."
     )
+    checkin_closes_after = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text="Minutes after a vakt starts that check-in closes. Blank = open until the vakt ends. Once it is "
+        "closed, volunteers can't check themselves in, and those who didn't come are «ikke møtt».",
+    )
     checkin_code_rotates = models.BooleanField(
         default=True,
         help_text="On: the code shown at the door changes every half minute, so a photo of it stops working. "

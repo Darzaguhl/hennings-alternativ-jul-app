@@ -15,7 +15,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .checkin import choose_vakt, running_or_today
+from .checkin import choose_vakt, is_closed, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
@@ -1141,6 +1141,7 @@ class EventViewSet(viewsets.ModelViewSet):
                     "minimum": minimums.get(shift.pk, NO_NEEDS)["minimum"],
                     "expected": len(people),
                     "arrived": len(people) - len(missing),
+                    "closed": is_closed(shift),
                     "missing": missing,
                 }
             )
@@ -1557,7 +1558,17 @@ class EventViewSet(viewsets.ModelViewSet):
                 {"detail": "Koden er ugyldig eller utløpt. Skann koden på skjermen ved inngangen på nytt."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        result = _resolve_checkin(event, request.user, performed_by=request.user)
+        now = timezone.localtime()
+        shift = choose_vakt(event, request.user, now)
+        if shift is not None and is_closed(shift, now):
+            if not EventCheckIn.objects.filter(user=request.user, shift=shift).exists():
+                return Response(
+                    {
+                        "detail": f"Innsjekkingen for {shift.title} er stengt. Snakk med en av lederne ved inngangen."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        result = _resolve_checkin(event, request.user, performed_by=request.user, shift=shift)
         return _checkin_response(request.user, result, request)
 
     @action(detail=True, methods=["get"], url_path="planning")
