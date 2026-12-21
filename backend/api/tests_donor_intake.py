@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .ai import AIError
-from .models import Donor, DonorContact, DonorMessage, Event
+from .models import Donor, DonorContact, DonorMessage, Event, Membership, User
 
 TOKEN = "a-long-random-test-token-0123456789"
 FORM = {"name": "Kari Test", "email": "kari@matas.no", "organisation": "Mat AS", "phone": "90000000",
@@ -131,3 +131,60 @@ class IngestTests(TestCase):
     def test_our_own_address_is_found_even_with_a_display_name(self):
         self.assertEqual(self.send(from_email="Post <post@alternativjul.no>").data, {"ignored": "own"})
 
+
+
+@override_settings(DONOR_INBOX_INGEST_TOKEN=TOKEN, DONOR_INBOX_OWN_DOMAINS=["alternativjul.no"])
+class SentMailTests(TestCase):
+    """Mail we sent to a donor is kept as history on that donor, and nothing else is."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        Event.objects.create(title="Jul", is_active=True)
+        self.donor = Donor.objects.create(name="Mat AS")
+        DonorContact.objects.create(donor=self.donor, email="kari@matas.no")
+        self.mail = {"message_id": "SENT-1", "direction": "out", "from_email": "post@alternativjul.no",
+                     "to_email": "Kari Test <Kari@Matas.no>; intern@alternativjul.no", "subject": "Re: Poteter",
+                     "body": "Hei Kari, takk! Passer torsdag kl. 10?", "received_at": "2026-12-20T11:00:00+01:00"}
+
+    def send(self, **extra):
+        with mock.patch("api.donor_inbox.run_task") as run:
+            reply = self.client.post("/api/crm/inbox/ingest/", {**self.mail, **extra}, format="json", HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
+        self.run = run
+        return reply
+
+    def test_mail_to_a_known_donor_is_kept_as_sent_history_and_never_sorted(self):
+        self.assertEqual(self.send().status_code, 201)
+        message = DonorMessage.objects.get()
+        self.assertEqual((message.direction, message.donor, message.to_email, message.status, message.ai_status),
+                         ("out", self.donor, "kari@matas.no", "handled", "off"))
+        self.assertEqual(message.from_email, "post@alternativjul.no")  # our own address is fine on mail we sent
+        self.run.assert_not_called()  # nothing about it goes to the AI
+
+    def test_mail_to_nobody_we_know_or_only_to_ourselves_is_not_kept(self):
+        self.assertEqual(self.send(message_id="2", to_email="ukjent@annet.no").data, {"ignored": "no_donor"})
+        self.assertEqual(self.send(message_id="3", to_email="kollega@alternativjul.no").data, {"ignored": "no_donor"})
+        self.assertEqual(DonorMessage.objects.count(), 0)
+
+    def test_a_sent_mail_is_added_once(self):
+        self.send()
+        self.assertEqual(self.send().data, {"duplicate": True})
+
+    def test_it_shows_in_the_donors_history_as_sent_and_not_in_the_new_inbox(self):
+        self.send()
+        owner = User.objects.create_user(username="eier", email="eier@example.test")
+        Membership.objects.create(event=Event.objects.get(), user=owner, role=Membership.ROLE_OWNER)
+        self.client.force_authenticate(owner)
+        events = self.client.get(f"/api/donors/{self.donor.id}/history/").data["events"]
+        self.assertEqual([(e["type"], e["direction"], e["to_email"]) for e in events], [("message", "out", "kari@matas.no")])
+        self.assertEqual(self.client.get("/api/donor-messages/?status=new").data, [])
+        sent = DonorMessage.objects.get()
+        self.assertEqual(self.client.post(f"/api/donor-messages/{sent.id}/draft/", {}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(f"/api/donor-messages/{sent.id}/sort/", format="json").status_code, 400)
+
+    def test_incoming_mail_is_unchanged_by_all_this(self):
+        with mock.patch("api.donor_inbox.run_task", side_effect=AIError("disabled", "av")):
+            reply = self.client.post("/api/crm/inbox/ingest/", {"message_id": "IN-1", "from_email": "kari@matas.no", "subject": "Hei", "body": "Hei"},
+                                     format="json", HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
+        message = DonorMessage.objects.get()
+        self.assertEqual((reply.status_code, message.direction, message.status, message.donor), (201, "in", "new", self.donor))

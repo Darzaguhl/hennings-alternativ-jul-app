@@ -84,6 +84,19 @@ class IngestSerializer(serializers.Serializer):
     body = serializers.CharField(max_length=200000, required=False, allow_blank=True, default="")
     body_html = serializers.CharField(max_length=500000, required=False, allow_blank=True, default="")
     received_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+    # "out" = a copy of mail we sent. to_email = who it went to: one or several addresses, separated by ; or ,
+    direction = serializers.ChoiceField(choices=["in", "out"], required=False, default="in")
+    to_email = serializers.CharField(max_length=2000, required=False, allow_blank=True, default="")
+
+
+def addresses(text):
+    """The plain addresses in «a@x.no; Navn <b@y.no>, c@z.no», lower-cased, without repeats."""
+    found = []
+    for part in re.split(r"[;,]", text or ""):
+        address = parseaddr(part)[1].strip().lower()
+        if "@" in address and address not in found:
+            found.append(address)
+    return found
 
 
 @api_view(["POST"])
@@ -92,8 +105,10 @@ class IngestSerializer(serializers.Serializer):
 @throttle_classes([DonorIngestRateThrottle])
 def donor_inbox_ingest(request):
     """POST with `Authorization: Bearer <DONOR_INBOX_INGEST_TOKEN>` and {message_id, from_email, from_name, subject,
-    body | body_html, received_at}: one mail from the shared mailbox. The same message_id twice is added once, so a
-    flow that runs again does no harm. Mail from our own domains and automatic replies are left out."""
+    body | body_html, received_at, direction?, to_email?}: one mail from the shared mailbox. The same message_id twice
+    is added once, so a flow that runs again does no harm. Mail from our own domains and automatic replies are left
+    out. With direction=out it is a copy of mail we sent: kept as history on the donor it went to (matched by the
+    address in to_email), and left out if it went to nobody we know."""
     token = settings.DONOR_INBOX_INGEST_TOKEN
     if not token:
         return Response({"detail": "Not enabled."}, status=status.HTTP_404_NOT_FOUND)
@@ -107,11 +122,21 @@ def donor_inbox_ingest(request):
     # A sender can arrive as «Kari Test <kari@firma.no>»; the address and the name are kept apart.
     name, address = parseaddr(data["from_email"])
     data["from_email"], data["from_name"] = address or data["from_email"].strip(), data["from_name"] or name
-    domain = data["from_email"].strip().lower().rsplit("@", 1)[-1]
-    if domain in settings.DONOR_INBOX_OWN_DOMAINS:
-        return Response({"ignored": "own"})
-    if _AUTOMATIC.match(data["subject"]):
-        return Response({"ignored": "automatic"})
+    sent = data["direction"] == DonorMessage.DIR_OUT
+    own = settings.DONOR_INBOX_OWN_DOMAINS
+    donor, recipients = None, []
+    if sent:
+        # Mail we sent is kept only when it went to a donor we know: that is what makes the history whole, and
+        # mail to volunteers, suppliers we have no record of or each other is none of the CRM's business.
+        recipients = [a for a in addresses(data["to_email"]) if a.rsplit("@", 1)[-1] not in own]
+        donor = next((d for d in (donor_inbox.match_donor(a) for a in recipients) if d), None)
+        if donor is None:
+            return Response({"ignored": "no_donor"})
+    else:
+        if data["from_email"].strip().lower().rsplit("@", 1)[-1] in own:
+            return Response({"ignored": "own"})
+        if _AUTOMATIC.match(data["subject"]):
+            return Response({"ignored": "automatic"})
     body = data["body"].strip() or plain_text(data["body_html"])
     if not body:
         return Response({"ignored": "empty"})
@@ -122,6 +147,7 @@ def donor_inbox_ingest(request):
             message = donor_inbox.intake(
                 DonorMessage.SOURCE_FEED, body=body, subject=data["subject"], from_name=data["from_name"],
                 from_email=data["from_email"], external_id=data["message_id"], received_at=data["received_at"] or timezone.now(),
+                direction=data["direction"], to_email="; ".join(recipients), donor=donor,
             )
     except IntegrityError:  # the same mail arrived twice at once
         return Response({"duplicate": True})
