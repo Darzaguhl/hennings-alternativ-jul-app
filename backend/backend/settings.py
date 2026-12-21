@@ -90,6 +90,10 @@ REST_FRAMEWORK = {
         # Tablets at the food service poll every few seconds, and several can share the venue's address.
         "mat_screen": "30000/hour",
         "feedback": "20/day",
+        # The public donation form: per address, and per e-mail address in it.
+        "donor_offer": "10/hour",
+        "donor_offer_email": "3/day",
+        "donor_ingest": "600/hour",
         "plan": "240/hour",
         "plan_busy": "2400/hour",
     },
@@ -270,6 +274,14 @@ RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL") or "Hennings Alternativ 
 # local dev/tests never need a real key, and the feature degrades to
 # manual-only entry rather than breaking.
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY") or ""
+
+# The feed that puts mail from the shared mailbox into the donor inbox (POST /api/crm/inbox/ingest/). Off until a
+# long random token is set; whatever sends the mail (Power Automate, a forwarding service) presents it as a Bearer
+# token. Mail from our own domains is not a donor writing to us and is left out.
+DONOR_INBOX_INGEST_TOKEN = os.environ.get("DONOR_INBOX_INGEST_TOKEN") or ""
+DONOR_INBOX_OWN_DOMAINS = [
+    d.strip().lower() for d in (os.environ.get("DONOR_INBOX_OWN_DOMAINS") or "alternativjul.no").split(",") if d.strip()
+]
 
 # Base URL of the admin dashboard for this environment, used to build the
 # link in invite emails. Differs between preprod/prod, so it's env-driven
