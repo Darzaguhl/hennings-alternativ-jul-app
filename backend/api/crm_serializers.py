@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import Donor, DonorContact, FoodItem, GuestCount, PlanLine
+from .models import Donor, DonorContact, DonorMessage, FoodItem, GuestCount, PlanLine
 
 
 class DonorContactSerializer(serializers.ModelSerializer):
@@ -176,3 +176,30 @@ class DonorSerializer(serializers.ModelSerializer):
             if open_lines and newest >= date.today().year:
                 reasons.append(f"{len(open_lines)} linje(r) ikke bekreftet for {newest}")
         return reasons
+
+
+class DonorMessageSerializer(serializers.ModelSerializer):
+    """A message in the donor inbox. Written: who it is from, what it says, which donor it belongs to, its status
+    and the reply draft. Read: what the AI made of it (a suggestion)."""
+
+    donor_name = serializers.CharField(source="donor.name", read_only=True, default=None)
+    history = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DonorMessage
+        fields = [
+            "id", "received_at", "source", "from_name", "from_email", "organisation", "phone", "subject", "body",
+            "donor", "donor_name", "history", "status", "handled_at",
+            "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
+            "draft_instruction", "draft_subject", "draft_body",
+        ]
+        read_only_fields = [
+            "id", "source", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
+            "draft_instruction",
+        ]
+        extra_kwargs = {"body": {"max_length": 20000}}
+
+    def get_history(self, obj):
+        from .donor_inbox import history
+
+        return history(obj.donor)

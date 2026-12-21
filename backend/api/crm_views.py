@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Prefetch, Q
+from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action, api_view, parser_classes, permission_classes
 from rest_framework.exceptions import ValidationError
@@ -20,13 +21,16 @@ from .crm import forecast, guest_totals, plan_year
 from .crm_import import ImportError_, import_workbook
 from .crm_serializers import (
     DonorContactSerializer,
+    DonorMessageSerializer,
     DonorSerializer,
     FoodItemSerializer,
     GuestCountSerializer,
     PlanLineSerializer,
     line_cost,
 )
-from .models import Donor, DonorContact, FoodItem, GuestCount, PlanLine
+from . import donor_inbox
+from .ai import AIError
+from .models import Donor, DonorContact, DonorMessage, FoodItem, GuestCount, PlanLine
 from .views import _is_any_event_admin
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -151,6 +155,63 @@ class DonorContactViewSet(viewsets.ModelViewSet):
         if self.request.query_params.get("donor"):
             queryset = queryset.filter(donor_id=self.request.query_params["donor"])
         return queryset
+
+
+class DonorMessageViewSet(viewsets.ModelViewSet):
+    """The donor inbox. A message is added by pasting it in (here), by the public donation form, or by a feed
+    from a mailbox. Sorting and drafting are suggestions; nothing is sent from here."""
+
+    serializer_class = DonorMessageSerializer
+    permission_classes = [IsCrmAdmin]
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        queryset = DonorMessage.objects.select_related("donor")
+        wanted = self.request.query_params.get("status")
+        if wanted in dict(DonorMessage.STATUS_CHOICES):
+            queryset = queryset.filter(status=wanted)
+        donor = self.request.query_params.get("donor")
+        if donor:
+            queryset = queryset.filter(donor_id=donor)
+        return queryset
+
+    def perform_create(self, serializer):
+        data = serializer.validated_data
+        if not str(data.get("body", "")).strip():
+            raise ValidationError({"body": ["Lim inn teksten i meldingen."]})
+        serializer.instance = donor_inbox.intake(
+            DonorMessage.SOURCE_PASTED,
+            body=data["body"], subject=data.get("subject", ""), from_name=data.get("from_name", ""),
+            from_email=data.get("from_email", ""), organisation=data.get("organisation", ""),
+            phone=data.get("phone", ""), donor=data.get("donor"),
+        )
+
+    def perform_update(self, serializer):
+        message = serializer.instance
+        was = message.status
+        saved = serializer.save()
+        if saved.status != was:
+            saved.handled_by, saved.handled_at = (None, None) if saved.status == DonorMessage.STATUS_NEW else (self.request.user, timezone.now())
+            saved.save(update_fields=["handled_by", "handled_at"])
+
+    @action(detail=True, methods=["post"], url_path="sort")
+    def sort_again(self, request, pk=None):
+        """Let the AI read it again, in the background."""
+        message = self.get_object()
+        message.ai_status = DonorMessage.AI_PENDING
+        message.save(update_fields=["ai_status"])
+        donor_inbox.start_sorting(message)
+        return Response(self.get_serializer(message).data)
+
+    @action(detail=True, methods=["post"], url_path="draft")
+    def draft(self, request, pk=None):
+        """POST {instruction}: a reply draft, saved on the message. Takes a few seconds."""
+        message = self.get_object()
+        try:
+            donor_inbox.draft_reply(message, request.data.get("instruction", ""))
+        except AIError as err:
+            return Response({"detail": err.message}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(self.get_serializer(message).data)
 
 
 class FoodItemViewSet(viewsets.ModelViewSet):

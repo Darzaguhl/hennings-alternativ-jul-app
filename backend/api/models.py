@@ -1648,3 +1648,55 @@ class MatScreen(models.Model):
     @property
     def is_active(self) -> bool:
         return self.revoked_at is None and self.expires_at > timezone.now()
+
+
+class DonorMessage(models.Model):
+    """A message from or about a donor, in the donor inbox («Henvendelser»): pasted in, sent in by the web form or
+    fed in from a mailbox. Kept as the history of the contact. If the event has an AI chosen (api/ai), each
+    one is sorted in the background and a reply can be drafted on request; it never sends anything or changes a
+    donor, a line or a date by itself: a person reads every one and sends every answer."""
+
+    SOURCE_PASTED, SOURCE_FORM, SOURCE_FEED = "pasted", "form", "feed"
+    SOURCE_CHOICES = ((SOURCE_PASTED, "Limt inn"), (SOURCE_FORM, "Nettskjema"), (SOURCE_FEED, "E-post"))
+    STATUS_NEW, STATUS_HANDLED, STATUS_DISMISSED = "new", "handled", "dismissed"
+    STATUS_CHOICES = ((STATUS_NEW, "Ny"), (STATUS_HANDLED, "Ferdig"), (STATUS_DISMISSED, "Avvist"))
+    AI_PENDING, AI_DONE, AI_FAILED, AI_OFF = "pending", "done", "failed", "off"
+    AI_CHOICES = ((AI_PENDING, "Venter"), (AI_DONE, "Sortert"), (AI_FAILED, "Mislyktes"), (AI_OFF, "Av"))
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    received_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(max_length=8, choices=SOURCE_CHOICES, default=SOURCE_PASTED)
+    external_id = models.CharField(max_length=200, blank=True, help_text="The mail's own id, so one is never added twice.")
+    from_name = models.CharField(max_length=150, blank=True)
+    from_email = models.EmailField(blank=True)
+    organisation = models.CharField(max_length=150, blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    subject = models.CharField(max_length=200, blank=True)
+    body = models.TextField(max_length=20000)
+    donor = models.ForeignKey(Donor, on_delete=models.SET_NULL, null=True, blank=True, related_name="messages")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_NEW)
+    handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    handled_at = models.DateTimeField(null=True, blank=True)
+
+    ai_status = models.CharField(max_length=8, choices=AI_CHOICES, default=AI_PENDING)
+    ai_category = models.CharField(max_length=20, blank=True)
+    ai_urgency = models.CharField(max_length=8, blank=True)
+    ai_summary = models.CharField(max_length=300, blank=True)
+    ai_extracted = models.JSONField(default=dict, blank=True, help_text="Items, pickup and next step as the AI read them: a suggestion.")
+    ai_model = models.CharField(max_length=100, blank=True)
+
+    draft_instruction = models.CharField(max_length=300, blank=True)
+    draft_subject = models.CharField(max_length=200, blank=True)
+    draft_body = models.TextField(max_length=4000, blank=True)
+
+    class Meta:
+        ordering = ["-received_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "external_id"], condition=~models.Q(external_id=""), name="one_donor_message_per_mail"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return self.subject or self.body[:40]
+

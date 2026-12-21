@@ -3,7 +3,7 @@ from rest_framework import routers
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .crm_views import (
-    DonorContactViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
+    DonorContactViewSet, DonorMessageViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
     crm_forecast, crm_import, crm_plan_year, crm_summary,
 )
 from .social_views import social_identities, social_identity_detail, social_login, social_providers
@@ -32,6 +32,7 @@ router.register(r'ratings', RatingViewSet, basename='rating')
 router.register(r'standings', StandingViewSet, basename='standing')
 router.register(r'donors', DonorViewSet, basename='donor')
 router.register(r'donor-contacts', DonorContactViewSet, basename='donor-contact')
+router.register(r'donor-messages', DonorMessageViewSet, basename='donor-message')
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'work-packages', WorkPackageViewSet, basename='work-package')
