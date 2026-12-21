@@ -88,9 +88,15 @@ def _ai_event():
     return Event.objects.filter(is_active=True, is_rehearsal=False).first()
 
 
-def intake(source, *, body, subject="", from_name="", from_email="", organisation="", phone="", external_id="", received_at=None, donor=None):
-    """Add a message, match it to a donor, and start sorting it in the background. Returns the message."""
+def intake(source, *, body, subject="", from_name="", from_email="", organisation="", phone="", external_id="", received_at=None, donor=None, direction=DonorMessage.DIR_IN, to_email=""):
+    """Add a message, match it to a donor, and start sorting it in the background. Returns the message. A sent
+    message (direction out) is only history: it is already dealt with and is not sorted."""
+    sent = direction == DonorMessage.DIR_OUT
     message = DonorMessage.objects.create(
+        direction=direction,
+        to_email=(to_email or "")[:254],
+        status=DonorMessage.STATUS_HANDLED if sent else DonorMessage.STATUS_NEW,
+        ai_status=DonorMessage.AI_OFF if sent else DonorMessage.AI_PENDING,
         source=source,
         external_id=(external_id or "")[:200],
         from_name=(from_name or "")[:150],
@@ -100,9 +106,10 @@ def intake(source, *, body, subject="", from_name="", from_email="", organisatio
         subject=(subject or "")[:200],
         body=str(body or "")[:20000],
         received_at=received_at or timezone.now(),
-        donor=donor or match_donor(from_email, organisation),
+        donor=donor or (None if sent else match_donor(from_email, organisation)),
     )
-    start_sorting(message)
+    if not sent:
+        start_sorting(message)
     return message
 
 

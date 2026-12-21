@@ -232,6 +232,8 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
     def sort_again(self, request, pk=None):
         """Let the AI read it again, in the background."""
         message = self.get_object()
+        if message.direction == DonorMessage.DIR_OUT:
+            raise ValidationError({"detail": "En sendt e-post blir ikke sortert."})
         message.ai_status = DonorMessage.AI_PENDING
         message.save(update_fields=["ai_status"])
         donor_inbox.start_sorting(message)
@@ -241,6 +243,8 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
     def draft(self, request, pk=None):
         """POST {instruction}: a reply draft, saved on the message. Takes a few seconds."""
         message = self.get_object()
+        if message.direction == DonorMessage.DIR_OUT:
+            raise ValidationError({"detail": "Det lages ikke svarutkast til en e-post vi har sendt."})
         try:
             donor_inbox.draft_reply(message, request.data.get("instruction", ""))
         except AIError as err:

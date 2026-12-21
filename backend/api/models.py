@@ -1720,8 +1720,14 @@ class DonorMessage(models.Model):
     STATUS_CHOICES = ((STATUS_NEW, "Ny"), (STATUS_HANDLED, "Ferdig"), (STATUS_DISMISSED, "Avvist"))
     AI_PENDING, AI_DONE, AI_FAILED, AI_OFF = "pending", "done", "failed", "off"
     AI_CHOICES = ((AI_PENDING, "Venter"), (AI_DONE, "Sortert"), (AI_FAILED, "Mislyktes"), (AI_OFF, "Av"))
+    # In = a donor wrote to us. Out = we wrote to a donor (a copy of mail we sent): kept as history only, so it is
+    # never sorted by the AI and never waits as «new».
+    DIR_IN, DIR_OUT = "in", "out"
+    DIRECTION_CHOICES = ((DIR_IN, "Mottatt"), (DIR_OUT, "Sendt"))
 
     created_at = models.DateTimeField(auto_now_add=True)
+    direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES, default=DIR_IN)
+    to_email = models.CharField(max_length=254, blank=True, help_text="Who a sent message went to (the donor's address).")
     received_at = models.DateTimeField(default=timezone.now)
     source = models.CharField(max_length=8, choices=SOURCE_CHOICES, default=SOURCE_PASTED)
     external_id = models.CharField(max_length=200, blank=True, help_text="The mail's own id, so one is never added twice.")

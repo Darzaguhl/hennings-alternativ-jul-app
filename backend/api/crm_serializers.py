@@ -195,13 +195,13 @@ class DonorMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = DonorMessage
         fields = [
-            "id", "received_at", "source", "from_name", "from_email", "organisation", "phone", "subject", "body",
+            "id", "received_at", "source", "direction", "to_email", "from_name", "from_email", "organisation", "phone", "subject", "body",
             "donor", "donor_name", "history", "status", "handled_at",
             "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction", "draft_subject", "draft_body",
         ]
         read_only_fields = [
-            "id", "source", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
+            "id", "source", "direction", "to_email", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction",
         ]
         extra_kwargs = {"body": {"max_length": 20000}}

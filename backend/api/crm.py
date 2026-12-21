@@ -473,7 +473,7 @@ def donor_history(donor):
             "type": "message", "id": message.id, "date": received.date().isoformat(), "at": received.isoformat(),
             "title": message.subject or message.ai_summary or message.from_name or "Melding",
             "summary": message.ai_summary, "category": message.ai_category, "status": message.status,
-            "from_name": message.from_name,
+            "from_name": message.from_name, "direction": message.direction, "to_email": message.to_email,
         })
     for note in donor.contact_notes.select_related("created_by"):
         user = note.created_by
