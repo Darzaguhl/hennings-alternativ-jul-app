@@ -941,9 +941,13 @@ class EventViewSet(viewsets.ModelViewSet):
         if not self.get_object().is_admin(self.request.user):
             raise PermissionDenied("Only an admin can update this event.")
         announce = serializer.validated_data.pop("notify_volunteers", True)
+        changes_times = bool({"checkin_opens_before", "checkin_closes_after"} & set(serializer.validated_data))
         with transaction.atomic():
             before = serializer.instance.volunteer_info
+            times = notices.checkin_times(serializer.instance) if changes_times else {}
             event = serializer.save()
+            if announce and event.is_active and changes_times:
+                notices.event_checkin_changed(event, times)
             if announce and event.is_active and event.volunteer_info.strip() != before.strip():
                 notices.info_changed(event)
 

@@ -78,3 +78,26 @@ class NoticeTests(PlanningBase):
         reply = self.client.get("/api/plan/", HTTP_AUTHORIZATION="PlanLink " + link.split("#")[1])
         self.assertEqual(reply.data["event"]["volunteer_info"], "Husk innesko.")
         self.assertEqual(str(reply.data["placements"][0]["meal_start"]), "12:30:00")
+
+
+class CheckinTimeNoticeTests(NoticeTests):
+    """The check-in times reach people by e-mail and in the app, not on a public page."""
+
+    def test_the_published_plan_says_when_check_in_opens(self):
+        times = publishing.told(self.event, self.kari)[0]
+        self.assertEqual((str(times["checkin_opens"]), times["checkin_closes"]), ("07:15:00", None))  # 45 minutes before 08:00
+        message = publishing._messages(self.event, ([publishing.Change(self.kari.pk, self.shift.pk, None, self.kitchen.pk)], [], []))[0]
+        self.assertIn("Innsjekk åpner 07:15", message["lines"][0])
+
+    def test_a_vakts_own_times_are_told_when_they_change(self):
+        sent = self.save_vakt(checkin_opens_before=60, checkin_closes_after=120)
+        self.assertEqual([m["to"] for m in sent], [self.kari.email])
+        self.assertIn("innsjekk åpner 07:00 og stenger 10:00", sent[0]["lines"][0])
+        self.assertEqual(self.save_vakt(checkin_opens_before=60, checkin_closes_after=120), [])  # nothing new
+
+    def test_the_events_times_are_told_per_person_and_only_to_those_told_about_a_vakt(self):
+        sent = self.event_patch(checkin_opens_before=30)
+        self.assertEqual([m["to"] for m in sent], [self.kari.email])
+        self.assertIn("innsjekk åpner 07:30", sent[0]["lines"][0])
+        self.assertEqual(self.event_patch(checkin_opens_before=30), [])
+        self.assertEqual(self.event_patch(checkin_opens_before=20, notify_volunteers=False), [])

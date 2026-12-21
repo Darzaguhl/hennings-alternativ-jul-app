@@ -15,6 +15,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from . import plan_link, push
+from .checkin import describe, window_times
 from .email import send_placement_emails
 from .models import Assignment, Event, PlacementPublication, PublishedPlacement
 
@@ -76,7 +77,7 @@ def _messages(event, groups):
         pk__in=({c.before for c in changes} | {c.after for c in changes}) - {None}
     ).select_related("skill")
     slot_name = {s.pk: s.skill.name for s in slots}
-    shifts = {s.pk: s for s in Shift.objects.filter(pk__in={c.shift_id for c in changes})}
+    shifts = {s.pk: s for s in Shift.objects.filter(pk__in={c.shift_id for c in changes}).select_related("event")}
     users = {u.pk: u for u in User.objects.filter(pk__in={c.user_id for c in changes})}
     by_user = {}
     for c in sorted(changes, key=lambda c: (shifts[c.shift_id].date, shifts[c.shift_id].start_time)):
@@ -85,7 +86,10 @@ def _messages(event, groups):
             line = f"Du er ikke lenger satt opp på {shift.title} ({when(shift)})."
             kind = "removed"
         elif c.before is None:
-            line = f"{shift.title} ({when(shift)}): du er satt opp på {slot_name.get(c.after, 'en oppgave')}."
+            line = (
+                f"{shift.title} ({when(shift)}): du er satt opp på {slot_name.get(c.after, 'en oppgave')}. "
+                f"Innsjekk {describe(window_times(shift))}."
+            )
             kind = "new"
         else:
             line = (
@@ -169,8 +173,13 @@ def _send(publication_id, messages):
 def told(event, user, *, exclude_shifts=()):
     """What this person has been told: their published placements on vakter still to come, soonest first.
     Not the live plan (a draft until it is published), and without who leads, which they hear on check-in."""
+    def check_in(shift):
+        opens, closes = window_times(shift)
+        return {"checkin_opens": opens, "checkin_closes": closes}
+
     return [
         {
+            **check_in(p.shift),
             "shift": p.shift_id,
             "shift_title": p.shift.title,
             "date": p.shift.date,
@@ -188,6 +197,6 @@ def told(event, user, *, exclude_shifts=()):
             event=event, user=user, shift__date__gte=timezone.localdate(), oppgave_slot__isnull=False
         )
         .exclude(shift_id__in=exclude_shifts)
-        .select_related("shift", "oppgave_slot__skill")
+        .select_related("shift__event", "oppgave_slot__skill")
         .order_by("shift__date", "shift__start_time")
     ]

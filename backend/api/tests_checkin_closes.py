@@ -140,6 +140,6 @@ class PerVaktTimesTests(VaktBase):
         self.assertEqual(event.data["checkin_opens_before"], 35)
         self.assertEqual(client.patch(f"/api/events/{self.event.id}/", {"checkin_opens_before": 999}, format="json").status_code, 400)
 
-    def test_the_signup_page_is_told_when_check_in_opens(self):
+    def test_the_public_event_does_not_carry_the_time(self):
         self.set_event(checkin_opens_before=40, is_active=True)
-        self.assertEqual(APIClient().get("/api/public/event/").data["checkin_opens_before"], 40)
+        self.assertNotIn("checkin_opens_before", APIClient().get("/api/public/event/").data)

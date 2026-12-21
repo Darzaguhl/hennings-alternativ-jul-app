@@ -467,8 +467,6 @@ class PublicEventSerializer(serializers.ModelSerializer):
             "x1_min_core_shifts",
             "x1_core_first",
             "x1_core_last",
-            # Shown on the signup page («Innsjekk starter … minutter før»).
-            "checkin_opens_before",
         ]
         read_only_fields = fields
 

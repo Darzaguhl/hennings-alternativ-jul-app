@@ -31,6 +31,19 @@ def window(shift):
     return start - datetime.timedelta(minutes=opens_before(shift)), end
 
 
+def window_times(shift):
+    """(opens, closes) as clock times, for telling people. `closes` is None when check-in stays open until the
+    vakt ends."""
+    opens, closes = window(shift)
+    return opens.time(), (closes.time() if closes_after(shift) is not None else None)
+
+
+def describe(times) -> str:
+    """«åpner 08:15 og stenger 10:00», from window_times."""
+    opens, closes = times
+    return f"åpner {opens:%H:%M}" + (f" og stenger {closes:%H:%M}" if closes else "")
+
+
 def is_closed(shift, now=None) -> bool:
     """Whether check-in has been closed on purpose. Only when the event sets a closing time: otherwise a
     vakt is never closed, and those who never came become «ikke møtt» when the day is over."""

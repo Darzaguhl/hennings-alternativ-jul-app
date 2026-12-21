@@ -62,6 +62,9 @@ export interface PlannedEntry {
   end_time: string;
   skill_name: string;
   color: string;
+  // When check-in opens, and closes (null: not until the vakt is over).
+  checkin_opens: string;
+  checkin_closes: string | null;
 }
 
 export interface Schedule {
