@@ -8,6 +8,7 @@ Both only add a message. Nothing is sent back, and nothing about a donor changes
 
 import hmac
 import re
+from email.utils import parseaddr
 from html import unescape
 
 from django.conf import settings
@@ -103,6 +104,9 @@ def donor_inbox_ingest(request):
     serializer = IngestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
+    # A sender can arrive as «Kari Test <kari@firma.no>»; the address and the name are kept apart.
+    name, address = parseaddr(data["from_email"])
+    data["from_email"], data["from_name"] = address or data["from_email"].strip(), data["from_name"] or name
     domain = data["from_email"].strip().lower().rsplit("@", 1)[-1]
     if domain in settings.DONOR_INBOX_OWN_DOMAINS:
         return Response({"ignored": "own"})

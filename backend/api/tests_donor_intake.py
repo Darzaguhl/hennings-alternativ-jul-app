@@ -105,3 +105,29 @@ class IngestTests(TestCase):
         DonorContact.objects.create(donor=donor, email="kari@matas.no")
         self.send()
         self.assertEqual(DonorMessage.objects.get().donor, donor)
+
+    def test_a_form_encoded_post_works_as_power_automate_sends_it(self):
+        from urllib.parse import quote
+
+        body = "&".join(f"{k}={quote(v, safe='')}" for k, v in {
+            "message_id": "<AAMk+1=@x.prod.outlook.com>", "from_email": "kari@matas.no", "subject": 'Tilbud "poteter"',
+            "body_html": '<p>Hei,<br>vi gir "200 kg" & mer</p>', "received_at": "2026-12-20T10:00:00Z",
+        }.items())
+        with mock.patch("api.donor_inbox.run_task", side_effect=AIError("disabled", "av")):
+            reply = self.client.post("/api/crm/inbox/ingest/", body, content_type="application/x-www-form-urlencoded",
+                                     HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
+        self.assertEqual(reply.status_code, 201, reply.data)
+        message = DonorMessage.objects.get()
+        self.assertEqual((message.external_id, message.subject), ("<AAMk+1=@x.prod.outlook.com>", 'Tilbud "poteter"'))
+        self.assertIn('vi gir "200 kg" & mer', message.body)
+
+    def test_a_sender_written_with_a_display_name_is_split_into_address_and_name(self):
+        donor = Donor.objects.create(name="Mat AS")
+        DonorContact.objects.create(donor=donor, email="kari@matas.no")
+        self.send(from_email="Kari Test <Kari@Matas.no>", from_name="")
+        message = DonorMessage.objects.get()
+        self.assertEqual((message.from_email, message.from_name, message.donor), ("Kari@Matas.no", "Kari Test", donor))
+
+    def test_our_own_address_is_found_even_with_a_display_name(self):
+        self.assertEqual(self.send(from_email="Post <post@alternativjul.no>").data, {"ignored": "own"})
+
