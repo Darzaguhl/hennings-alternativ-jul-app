@@ -9,9 +9,9 @@ from types import SimpleNamespace
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
-from . import plan_link, push
+from . import checkin, plan_link, push
 from .email import send_placement_emails
-from .models import User
+from .models import PublishedPlacement, User
 from .publishing import when
 
 log = logging.getLogger(__name__)
@@ -22,7 +22,7 @@ MEAL = ("meal_start", "meal_end", "meal_note")
 
 def as_told(shift):
     """What a volunteer is told about a vakt. Take it before saving, to compare afterwards."""
-    return {field: getattr(shift, field) for field in TIMES + MEAL}
+    return {**{field: getattr(shift, field) for field in TIMES + MEAL}, "checkin": checkin.window_times(shift)}
 
 
 def _told(**filters):
@@ -68,6 +68,8 @@ def vakt_changed(shift, before):
     if any(now[f] != before[f] for f in MEAL):
         news = _meal(now) if now["meal_start"] and now["meal_end"] else "matpausen er tatt bort"
         lines.append(f"{shift.title} ({when(shift)}): {news}.")
+    if now["checkin"] != before["checkin"]:
+        lines.append(f"{shift.title} ({when(shift)}): innsjekk {checkin.describe(now['checkin'])}.")
     return _tell(shift.event, _told(published_placements__shift=shift), lines, lines[0])
 
 
@@ -87,3 +89,37 @@ def info_changed(event):
     lines = ["Informasjonen til frivillige er oppdatert:"] + [line.strip() for line in text.splitlines() if line.strip()]
     users = _told(published_placements__event=event, published_placements__shift__date__gte=timezone.localdate())
     return _tell(event, users, lines, "Informasjonen til frivillige er oppdatert.")
+
+
+def checkin_times(event):
+    """The check-in times of the vakter still to come, by vakt. Take it before the event's settings are saved."""
+    upcoming = event.shifts.filter(date__gte=timezone.localdate()).select_related("event")
+    return {shift.pk: checkin.window_times(shift) for shift in upcoming}
+
+
+def event_checkin_changed(event, before):
+    """The event's check-in times were changed: tell each person the new times for their vakter."""
+    after = checkin_times(event)
+    changed = [pk for pk, times in after.items() if before.get(pk, times) != times]
+    if not changed or event.is_rehearsal:
+        return 0
+    lines = {}
+    placements = PublishedPlacement.objects.filter(
+        shift_id__in=changed, user__deleted_at__isnull=True
+    ).select_related("user", "shift").order_by("shift__date", "shift__start_time")
+    for placed in placements:
+        shift = placed.shift
+        lines.setdefault(placed.user, []).append(
+            f"{shift.title} ({when(shift)}): innsjekk {checkin.describe(after[shift.pk])}."
+        )
+    if not lines:
+        return 0
+    messages = [
+        {"to": u.email, "first_name": u.first_name, "lines": each, "kinds": {"changed"}, "link": plan_link.issue(event, u)}
+        for u, each in lines.items()
+        if u.email
+    ]
+    for user, each in lines.items():
+        push.notify([user], "Endring i planen din", each[0], {"type": "placement"})
+    transaction.on_commit(lambda: threading.Thread(target=_send, args=(messages,), daemon=True).start())
+    return len(lines)

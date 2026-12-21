@@ -155,6 +155,10 @@ export default function TodayScreen() {
                   <Text style={text.muted}>
                     {p.shift_title} · {dayLabel(p.date)} · {timeRange(p.start_time, p.end_time)}
                   </Text>
+                  <Text style={text.muted}>
+                    Innsjekk åpner {p.checkin_opens.slice(0, 5)}
+                    {p.checkin_closes ? ` og stenger ${p.checkin_closes.slice(0, 5)}` : ""}
+                  </Text>
                   <PlacementFeedback eventId={event.id} shift={p.shift} />
                 </View>
               ))}

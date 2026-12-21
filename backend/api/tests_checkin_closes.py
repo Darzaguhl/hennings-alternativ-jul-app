@@ -94,3 +94,52 @@ class SelfCheckinTests(VaktBase):
         with mock.patch("django.utils.timezone.now", return_value=at(10, 30)):
             vakter = client.get(f"/api/events/{self.event.id}/arrivals/").data["vakter"]
         self.assertEqual({v["title"]: v["closed"] for v in vakter}["Vakt 7"], True)
+
+
+class PerVaktTimesTests(VaktBase):
+    """The event sets the times; a busy or a quiet vakt can have its own."""
+
+    def set_event(self, **fields):
+        Event.objects.filter(pk=self.event.pk).update(**fields)
+        for shift in (self.morning, self.evening, self.night):
+            shift.refresh_from_db()
+            shift.event.refresh_from_db()
+
+    def status(self, now):
+        records = attendance_records([self.event.pk], today=DAY, now=now)
+        return {r["shift_title"]: r["status"] for r in records if r["user"] == self.me.pk}
+
+    def test_check_in_opens_when_the_event_says_and_not_before(self):
+        self.assertEqual(window(self.morning)[0], at(8, 15))  # 45 minutes, as before
+        self.set_event(checkin_opens_before=30)
+        self.assertEqual(window(self.morning)[0], at(8, 30))
+
+    def test_a_vakt_can_have_its_own_times(self):
+        self.set_event(checkin_opens_before=30, checkin_closes_after=60)
+        Shift = type(self.evening)
+        Shift.objects.filter(pk=self.evening.pk).update(checkin_opens_before=60, checkin_closes_after=180)
+        self.evening.refresh_from_db()
+        self.morning.refresh_from_db()
+        self.assertEqual(window(self.morning), (at(8, 30), at(10)))
+        self.assertEqual(window(self.evening), (at(15), at(19)))  # an hour before, three hours after the start
+
+    def test_a_vakt_that_closes_on_its_own_is_ikke_mott_even_when_the_event_has_no_closing_time(self):
+        type(self.evening).objects.filter(pk=self.evening.pk).update(checkin_closes_after=60)
+        self.assertEqual(self.status(at(17))["Vakt 8"], STATUS_NO_SHOW)
+        self.assertEqual(self.status(at(17))["Vakt 7"], STATUS_UPCOMING)
+
+    def test_the_admin_sets_them_through_the_api_within_limits(self):
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+        ok = client.patch(f"/api/shifts/{self.evening.id}/", {"checkin_opens_before": 60, "checkin_closes_after": 180}, format="json")
+        self.assertEqual((ok.status_code, ok.data["checkin_opens_before"], ok.data["checkin_closes_after"]), (200, 60, 180))
+        self.assertEqual(client.patch(f"/api/shifts/{self.evening.id}/", {"checkin_closes_after": 5000}, format="json").status_code, 400)
+        cleared = client.patch(f"/api/shifts/{self.evening.id}/", {"checkin_opens_before": None, "checkin_closes_after": None}, format="json")
+        self.assertIsNone(cleared.data["checkin_closes_after"])
+        event = client.patch(f"/api/events/{self.event.id}/", {"checkin_opens_before": 35}, format="json")
+        self.assertEqual(event.data["checkin_opens_before"], 35)
+        self.assertEqual(client.patch(f"/api/events/{self.event.id}/", {"checkin_opens_before": 999}, format="json").status_code, 400)
+
+    def test_the_public_event_does_not_carry_the_time(self):
+        self.set_event(checkin_opens_before=40, is_active=True)
+        self.assertNotIn("checkin_opens_before", APIClient().get("/api/public/event/").data)

@@ -27,6 +27,7 @@ drops out of the rate entirely.
 import datetime
 from collections import defaultdict
 
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import AbsenceExcuse, Assignment, Commendation, EventCheckIn, Rating, Shift, ShiftSignup, StandingOverride
@@ -56,8 +57,7 @@ def _closed_and_open(event_ids, today, now):
     shifts = Shift.objects.filter(
         event_id__in=event_ids,
         date__in=[today - datetime.timedelta(days=1), today],
-        event__checkin_closes_after__isnull=False,
-    ).select_related("event")
+    ).filter(Q(event__checkin_closes_after__isnull=False) | Q(checkin_closes_after__isnull=False)).select_related("event")
     closed = {s.pk for s in shifts if s.date == today and checkin.is_closed(s, now)}
     still_open = {s.pk for s in shifts if s.date < today and not checkin.is_closed(s, now)}
     return closed, still_open

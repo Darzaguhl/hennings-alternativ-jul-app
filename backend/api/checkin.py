@@ -6,28 +6,48 @@ from django.utils import timezone
 
 from .models import Assignment, EventCheckIn, ShiftSignup
 
-# Check-in opens this long before a vakt starts (as the signup page says).
-EARLY = datetime.timedelta(minutes=45)
+def opens_before(shift) -> int:
+    """Minutes before the start that check-in opens: the vakt's own, else the event's."""
+    own = shift.checkin_opens_before
+    return shift.event.checkin_opens_before if own is None else own
+
+
+def closes_after(shift):
+    """Minutes after the start that check-in closes: the vakt's own, else the event's. None = not until it ends."""
+    own = shift.checkin_closes_after
+    return shift.event.checkin_closes_after if own is None else own
 
 
 def window(shift):
-    """When a vakt can be checked in to: from EARLY before it starts until it
-    closes (Event.checkin_closes_after minutes after the start, else until it
-    ends). A night vakt ends the next day."""
+    """When a vakt can be checked in to: from `opens_before` minutes before it starts until it closes
+    (`closes_after` minutes after the start, else until it ends). A night vakt ends the next day."""
     start = timezone.make_aware(datetime.datetime.combine(shift.date, shift.start_time))
     end = timezone.make_aware(datetime.datetime.combine(shift.date, shift.end_time))
     if end <= start:
         end += datetime.timedelta(days=1)
-    minutes = shift.event.checkin_closes_after
+    minutes = closes_after(shift)
     if minutes is not None:
         end = min(end, start + datetime.timedelta(minutes=minutes))
-    return start - EARLY, end
+    return start - datetime.timedelta(minutes=opens_before(shift)), end
+
+
+def window_times(shift):
+    """(opens, closes) as clock times, for telling people. `closes` is None when check-in stays open until the
+    vakt ends."""
+    opens, closes = window(shift)
+    return opens.time(), (closes.time() if closes_after(shift) is not None else None)
+
+
+def describe(times) -> str:
+    """«åpner 08:15 og stenger 10:00», from window_times."""
+    opens, closes = times
+    return f"åpner {opens:%H:%M}" + (f" og stenger {closes:%H:%M}" if closes else "")
 
 
 def is_closed(shift, now=None) -> bool:
     """Whether check-in has been closed on purpose. Only when the event sets a closing time: otherwise a
     vakt is never closed, and those who never came become «ikke møtt» when the day is over."""
-    if shift.event.checkin_closes_after is None:
+    if closes_after(shift) is None:
         return False
     return (now or timezone.localtime()) >= window(shift)[1]
 
