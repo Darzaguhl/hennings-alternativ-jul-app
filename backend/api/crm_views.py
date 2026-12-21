@@ -17,11 +17,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from .crm import PIPELINE_VIEWS, forecast, guest_totals, pipeline_counts, pipeline_queryset, plan_year
+from .crm import PIPELINE_VIEWS, donor_history, forecast, guest_totals, pipeline_counts, pipeline_queryset, plan_year
 from .crm_import import ImportError_, import_workbook
 from .crm_serializers import (
     DonorContactSerializer,
     DonorMessageSerializer,
+    DonorNoteSerializer,
     DonorSerializer,
     FoodItemSerializer,
     GuestCountSerializer,
@@ -30,7 +31,7 @@ from .crm_serializers import (
 )
 from . import donor_inbox
 from .ai import AIError
-from .models import Donor, DonorContact, DonorMessage, FoodItem, GuestCount, PlanLine
+from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine
 from .views import _is_any_event_admin
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
@@ -91,6 +92,12 @@ class DonorViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(is_active=True)
         return queryset
 
+    @action(detail=True, methods=["get"], url_path="history")
+    def history(self, request, pk=None):
+        """GET: the donor's whole story, newest first: messages, notes about contact, and each gift line, plus a
+        total per year (what arrived, and what it is worth)."""
+        return Response(donor_history(self.get_object()))
+
     @action(detail=True, methods=["post"], url_path="merge")
     def merge(self, request, pk=None):
         """POST {into: <donor id>}: fold this donor into another -- for the
@@ -126,12 +133,17 @@ class DonorViewSet(viewsets.ModelViewSet):
                     continue
                 for field in ("unit", "quantity_requested", "quantity_confirmed", "quantity_received", "quantity_note",
                               "unit_price", "price_note", "delivery_date", "ran_out_note", "comment", "next_year_note",
-                              "leftover_quantity"):
+                              "leftover_quantity", "estimated_value", "pickup_from", "pickup_to", "pickup_address",
+                              "pickup_driver", "pickup_vehicle", "expiry_date", "next_action", "next_action_on",
+                              "accounted_on", "thanked_on"):
                     if getattr(clash, field) in (None, "") and getattr(line, field) not in (None, ""):
                         setattr(clash, field, getattr(line, field))
                 clash.save()
                 line.delete()
             source.lines_arranged.update(via_donor=target)
+            # The history goes with them: messages would lose their donor, notes would be deleted with it.
+            source.messages.update(donor=target)
+            source.contact_notes.update(donor=target)
             if source.notes:
                 target.notes = f"{target.notes}\n{source.notes}".strip()
             for field in ("owner_name", "next_contact_on", "last_contacted_on"):
@@ -155,6 +167,28 @@ class DonorContactViewSet(viewsets.ModelViewSet):
         if self.request.query_params.get("donor"):
             queryset = queryset.filter(donor_id=self.request.query_params["donor"])
         return queryset
+
+
+class DonorNoteViewSet(viewsets.ModelViewSet):
+    """Notes about contact with a donor (a call, a meeting). Adding one also moves the donor's «sist kontaktet» date
+    forward if the contact was after it."""
+
+    serializer_class = DonorNoteSerializer
+    permission_classes = [IsCrmAdmin]
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        queryset = DonorNote.objects.select_related("donor", "created_by")
+        if self.request.query_params.get("donor"):
+            queryset = queryset.filter(donor_id=self.request.query_params["donor"])
+        return queryset
+
+    def perform_create(self, serializer):
+        note = serializer.save(created_by=self.request.user)
+        donor = note.donor
+        if note.occurred_on <= timezone.localdate() and (donor.last_contacted_on is None or note.occurred_on > donor.last_contacted_on):
+            donor.last_contacted_on = note.occurred_on
+            donor.save(update_fields=["last_contacted_on"])
 
 
 class DonorMessageViewSet(viewsets.ModelViewSet):

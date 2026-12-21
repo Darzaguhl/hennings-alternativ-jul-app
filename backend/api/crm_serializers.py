@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import Donor, DonorContact, DonorMessage, FoodItem, GuestCount, PlanLine
+from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine
 
 
 class DonorContactSerializer(serializers.ModelSerializer):
@@ -210,3 +210,28 @@ class DonorMessageSerializer(serializers.ModelSerializer):
         from .donor_inbox import history
 
         return history(obj.donor)
+
+
+class DonorNoteSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DonorNote
+        fields = ["id", "donor", "occurred_on", "kind", "text", "created_by_name", "created_at"]
+        read_only_fields = ["created_at"]
+        extra_kwargs = {"text": {"max_length": 2000}}
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        return (user.get_full_name().strip() or user.email or user.username) if user else ""
+
+    def validate_text(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("Skriv hva som skjedde.")
+        return value.strip()
+
+    def validate_donor(self, value):
+        if self.instance and value != self.instance.donor:
+            raise serializers.ValidationError("Et notat kan ikke flyttes til en annen giver.")
+        return value
+

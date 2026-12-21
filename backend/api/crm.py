@@ -452,3 +452,58 @@ def pipeline_queryset(view, queryset, today=None):
 def pipeline_counts(queryset, today=None):
     return {view: pipeline_queryset(view, queryset, today).count() for view in PIPELINE_VIEWS}
 
+
+# --- A donor's history -----------------------------------------------------------------------------------------------
+
+
+def _line_date(line):
+    """When a gift line happened, as well as we know: the pickup, else the delivery date, else when it last changed."""
+    if line.pickup_from:
+        return timezone.localtime(line.pickup_from).date()
+    return line.delivery_date or timezone.localtime(line.updated_at).date()
+
+
+def donor_history(donor):
+    """Everything we know about one donor, newest first: what they wrote to us (the inbox), what we noted about
+    calls and meetings, and every gift line. `years` totals each year: what arrived and what it is worth."""
+    events = []
+    for message in donor.messages.all():
+        received = timezone.localtime(message.received_at)
+        events.append({
+            "type": "message", "id": message.id, "date": received.date().isoformat(), "at": received.isoformat(),
+            "title": message.subject or message.ai_summary or message.from_name or "Melding",
+            "summary": message.ai_summary, "category": message.ai_category, "status": message.status,
+            "from_name": message.from_name,
+        })
+    for note in donor.contact_notes.select_related("created_by"):
+        user = note.created_by
+        events.append({
+            "type": "note", "id": note.id, "date": note.occurred_on.isoformat(), "at": note.created_at.isoformat(),
+            "kind": note.kind, "text": note.text,
+            "by": (user.get_full_name().strip() or user.email or user.username) if user else "",
+        })
+    years = {}
+    for line in donor.lines.select_related("item"):
+        date = _line_date(line)
+        events.append({
+            "type": "line", "id": line.id, "date": date.isoformat(), "at": line.updated_at.isoformat(),
+            "year": line.year, "item_name": line.item.name, "status": line.status, "kind": line.kind,
+            "unit": line.unit, "quantity_requested": line.quantity_requested, "quantity_confirmed": line.quantity_confirmed,
+            "quantity_received": line.quantity_received, "estimated_value": line.estimated_value,
+            "thanked_on": line.thanked_on, "accounted_on": line.accounted_on, "next_action": line.next_action,
+        })
+        row = years.setdefault(line.year, {"year": line.year, "lines": 0, "delivered": 0, "declined": 0, "value_received": Decimal("0"), "kg_received": Decimal("0")})
+        if line.status == PlanLine.STATUS_DECLINED:
+            row["declined"] += 1
+            continue
+        if line.status == PlanLine.STATUS_CANCELLED:
+            continue
+        row["lines"] += 1
+        if line.status == PlanLine.STATUS_DELIVERED:
+            row["delivered"] += 1
+            row["value_received"] += line.estimated_value or Decimal("0")
+            if line.unit.lower() == "kg":
+                row["kg_received"] += line.quantity_received or line.quantity_confirmed or Decimal("0")
+    events.sort(key=lambda e: (e["date"], e["at"]), reverse=True)
+    return {"events": events, "years": sorted(years.values(), key=lambda r: -r["year"])}
+
