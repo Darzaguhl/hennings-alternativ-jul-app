@@ -1,0 +1,173 @@
+"""The donor inbox: messages from donors and would-be donors, matched to who they are, sorted by the AI and
+answered with a drafted reply. Everything here only suggests: nothing is sent, and no donor, line or date is
+changed without a person doing it."""
+
+import datetime
+import logging
+import re
+import threading
+
+from django.db import close_old_connections, transaction
+from django.utils import timezone
+
+from .ai import AIError, run_task
+from .models import Donor, DonorContact, DonorMessage, Event, PlanLine
+
+log = logging.getLogger(__name__)
+
+MAX_SENT = 4000  # characters of a message the AI gets to read
+
+# An address at one of these says nothing about which company it is.
+FREE_MAIL = {
+    "gmail.com", "googlemail.com", "hotmail.com", "hotmail.no", "outlook.com", "outlook.no", "live.com", "live.no",
+    "msn.com", "icloud.com", "me.com", "mac.com", "yahoo.com", "yahoo.no", "online.no", "getmail.no", "tele2.no",
+    "broadpark.no", "protonmail.com", "proton.me", "gmx.com", "start.no", "frisurf.no", "lyse.net", "c2i.net",
+}
+
+_HEADER = re.compile(r"^\s*(fra|from|sendt|sent|til|to|kopi|cc|emne|subject|dato|date)\s*:", re.I)
+_QUOTE_START = re.compile(r"^\s*(den .{3,80} skrev|on .{3,100} wrote|-{2,}\s*(original|opprinnelig|forwarded|videresendt)|_{8,})", re.I)
+
+
+def clean_body(text) -> str:
+    """The new part of a message: without a header block at the top, a signature, or the mail it answers."""
+    kept, started = [], False
+    for line in str(text or "").replace("\r", "").split("\n"):
+        stripped = line.strip()
+        if not started:
+            if not stripped or _HEADER.match(stripped):
+                continue  # still in the header block (a mail pasted whole)
+            started = True
+        if stripped in ("--", "-- ") or _QUOTE_START.match(stripped) or _HEADER.match(stripped):
+            break
+        if stripped.startswith(">"):
+            continue
+        kept.append(line.rstrip())
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept).strip())[:MAX_SENT]
+
+
+def match_donor(from_email="", organisation=""):
+    """Who this is: a known contact's address, else a company's own domain, else a donor of that name."""
+    email = (from_email or "").strip().lower()
+    if email:
+        contact = DonorContact.objects.filter(email__iexact=email).select_related("donor").first()
+        if contact:
+            return contact.donor
+        domain = email.rsplit("@", 1)[-1]
+        if domain and domain not in FREE_MAIL:
+            found = {
+                c.donor_id: c.donor
+                for c in DonorContact.objects.filter(email__iendswith="@" + domain).select_related("donor")
+            }
+            if len(found) == 1:
+                return next(iter(found.values()))
+    name = (organisation or "").strip()
+    if name:
+        return Donor.objects.filter(name__iexact=name).first()
+    return None
+
+
+def history(donor) -> str:
+    """What they gave the last two years, in a line, for the AI and for a person reading the message."""
+    if donor is None:
+        return ""
+    this_year = timezone.localdate().year
+    lines = (
+        PlanLine.objects.filter(donor=donor, year__gte=this_year - 2, status__in=[PlanLine.STATUS_CONFIRMED, PlanLine.STATUS_DELIVERED])
+        .select_related("item")
+        .order_by("-year", "item__name")[:8]
+    )
+    parts = []
+    for line in lines:
+        amount = line.quantity_received or line.quantity_confirmed
+        parts.append(f"{line.year}: {line.item.name}" + (f" {amount.normalize():f} {line.unit}".rstrip() if amount else ""))
+    return "; ".join(parts)
+
+
+def _ai_event():
+    """The arrangement whose AI settings the inbox uses: the active one."""
+    return Event.objects.filter(is_active=True, is_rehearsal=False).first()
+
+
+def intake(source, *, body, subject="", from_name="", from_email="", organisation="", phone="", external_id="", received_at=None, donor=None):
+    """Add a message, match it to a donor, and start sorting it in the background. Returns the message."""
+    message = DonorMessage.objects.create(
+        source=source,
+        external_id=(external_id or "")[:200],
+        from_name=(from_name or "")[:150],
+        from_email=(from_email or "")[:254],
+        organisation=(organisation or "")[:150],
+        phone=(phone or "")[:40],
+        subject=(subject or "")[:200],
+        body=str(body or "")[:20000],
+        received_at=received_at or timezone.now(),
+        donor=donor or match_donor(from_email, organisation),
+    )
+    start_sorting(message)
+    return message
+
+
+def start_sorting(message):
+    transaction.on_commit(lambda: threading.Thread(target=sort, args=(message.pk,), daemon=True).start())
+
+
+def sort(message_id):
+    """Sort one message (also run again on request). Never loses the message if something goes wrong."""
+    try:
+        message = DonorMessage.objects.select_related("donor").get(pk=message_id)
+        event = _ai_event()
+        if event is None:
+            message.ai_status = DonorMessage.AI_OFF
+            message.save(update_fields=["ai_status"])
+            return
+        context = {
+            "today": timezone.localdate().isoformat(),
+            "donor": message.donor.name if message.donor else message.organisation,
+            "history": history(message.donor),
+            "subject": message.subject,
+            "body": clean_body(message.body),
+        }
+        try:
+            result = run_task(event, "sort_donor_message", context)
+        except AIError as err:
+            message.ai_status = DonorMessage.AI_OFF if err.code in ("disabled", "not_configured") else DonorMessage.AI_FAILED
+            message.save(update_fields=["ai_status"])
+            return
+        data = result.data
+        message.ai_status = DonorMessage.AI_DONE
+        message.ai_category, message.ai_urgency, message.ai_summary = data["category"], data["urgency"], data["summary"]
+        message.ai_extracted = {
+            "items": data["items"],
+            "pickup": data["pickup"],
+            "next_action": data["next_action"],
+            "next_action_date": data["next_action_date"],
+        }
+        message.ai_model = result.model
+        message.save()
+    except Exception:  # noqa: BLE001 -- sorting must never lose the message itself
+        log.warning("Could not sort donor message %s", message_id, exc_info=True)
+    finally:
+        close_old_connections()
+
+
+def draft_reply(message, instruction=""):
+    """Write a reply draft (saved on the message). Raises AIError, which the caller shows. Takes a few seconds."""
+    event = _ai_event()
+    if event is None:
+        raise AIError("disabled", "Det finnes ikke noe aktivt arrangement å hente AI-innstillingene fra.")
+    first = (message.from_name or "").strip().split(" ")[0] if message.from_name else ""
+    context = {
+        "donor": message.donor.name if message.donor else message.organisation,
+        "history": history(message.donor),
+        "first_name": first,
+        "category": message.ai_category,
+        "summary": message.ai_summary,
+        "subject": message.subject,
+        "body": clean_body(message.body),
+        "instruction": (instruction or "").strip()[:300],
+    }
+    result = run_task(event, "draft_donor_reply", context)
+    message.draft_instruction = context["instruction"]
+    message.draft_subject = result.data["subject"]
+    message.draft_body = result.data["body"]
+    message.save(update_fields=["draft_instruction", "draft_subject", "draft_body"])
+    return message
