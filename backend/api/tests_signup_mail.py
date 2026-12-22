@@ -266,3 +266,71 @@ class SettingTests(Base):
         self.assertEqual(self.client.put(url, {"signup_mail_mode": "off"}, format="json").status_code, 403)
         self.event.refresh_from_db()
         self.assertEqual(self.event.signup_mail_mode, "autonomous")
+
+
+class ByAddressTests(Base):
+    """Who it is from decides the side without any AI; the AI only catches new people and the doubtful ones."""
+
+    def arrive(self, category=None, from_email="kari@example.test", source="feed"):
+        from . import donor_inbox
+
+        with mock.patch("api.donor_inbox.start_sorting"):
+            message = donor_inbox.intake(source, body="Hei", subject="Hei", from_email=from_email)
+        if category:
+            sorted_ = {"category": category, "urgency": "vanlig", "summary": "S", "items": [], "next_action": "", "next_action_date": None,
+                       "pickup": {"date": None, "time_window": None, "address": None, "needs_cold": None, "expiry_date": None}}
+            with mock.patch("api.donor_inbox.run_task", return_value=TaskResult(sorted_, "m")), \
+                    mock.patch("api.signup_mail.run_task", return_value=TaskResult(plan_data(), "m")):
+                donor_inbox.sort(message.id)
+        message.refresh_from_db()
+        return message
+
+    def donor_with(self, email):
+        from .models import Donor, DonorContact
+
+        donor = Donor.objects.create(name="Mat AS")
+        DonorContact.objects.create(donor=donor, email=email)
+        return donor
+
+    def test_without_ai_a_known_volunteers_mail_goes_to_the_signup_list(self):
+        message = self.arrive()
+        self.assertEqual((message.topic, message.volunteer, message.donor), ("volunteer", self.kari, None))
+
+    def test_without_ai_a_known_donor_and_a_stranger_stay_with_the_donors(self):
+        donor = self.donor_with("ola@matas.no")
+        message = self.arrive(from_email="ola@matas.no")
+        self.assertEqual((message.topic, message.donor), ("donor", donor))
+        self.assertEqual(self.arrive(from_email="ny@ukjent.no").topic, "donor")
+
+    def test_an_address_that_is_both_stays_with_the_donors_until_the_ai_says_otherwise(self):
+        donor = self.donor_with("kari@example.test")
+        message = self.arrive()
+        self.assertEqual((message.topic, message.donor), ("donor", donor))
+        self.assertEqual(self.arrive("sporsmal").topic, "donor")
+        self.assertEqual(self.arrive("frivillig").topic, "volunteer")
+
+    def test_a_shared_company_domain_does_not_outweigh_being_the_volunteer(self):
+        self.donor_with("sjef@example.test")  # same domain as Kari, another person
+        message = self.arrive()
+        self.assertEqual((message.topic, message.volunteer, message.donor), ("volunteer", self.kari, None))
+
+    def test_the_ai_catches_a_new_volunteer(self):
+        message = self.arrive("frivillig", from_email="ny@ukjent.no")
+        self.assertEqual((message.topic, message.volunteer), ("volunteer", None))
+
+    def test_a_volunteers_question_stays_a_volunteers_but_an_offer_goes_to_the_donors(self):
+        self.assertEqual(self.arrive("sporsmal").topic, "volunteer")
+        offer = self.arrive("tilbud")
+        self.assertEqual((offer.topic, offer.volunteer, offer.signup_plan), ("donor", None, {}))
+
+    def test_the_gift_form_is_for_gifts_whoever_fills_it_in(self):
+        self.assertEqual(self.arrive(source="form").topic, "donor")
+
+    def test_a_second_reading_does_not_wipe_or_repeat_what_was_done(self):
+        message = self.mail()
+        message.signup_result = {"applied_at": "2026-12-22T10:00:00+00:00", "undone": True, "actions": []}
+        message.save()
+        with mock.patch("api.signup_mail.run_task") as run:
+            signup_mail.plan(message, self.event)
+        run.assert_not_called()
+        self.assertTrue(message.signup_result["undone"])

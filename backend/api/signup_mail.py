@@ -91,7 +91,10 @@ def route(message, event):
 
 
 def plan(message, event):
-    """Ask the AI what the mail asks for and keep its proposal (checked against the real lists) on the message."""
+    """Ask the AI what the mail asks for and keep its proposal (checked against the real lists) on the message.
+    Not once something has been done about it: a second reading must not wipe what was done, or do it again."""
+    if message.signup_result:
+        return
     context = build_context(message, event, message.volunteer)
     try:
         result = run_task(event, "plan_signup_message", context)
@@ -106,8 +109,7 @@ def plan(message, event):
         "intent": data["intent"], "confidence": data["confidence"], "summary": data["summary"], "unclear": data["unclear"],
         "actions": [{**a, "label": slot_label(slots[a["slot_id"]])} for a in data["actions"] if a["slot_id"] in slots],
     }
-    message.signup_result = {}
-    message.save(update_fields=["signup_plan", "signup_result"])
+    message.save(update_fields=["signup_plan"])
     if event.signup_mail_mode == "autonomous" and auto_eligible(message):
         try:
             apply(message, list(range(len(message.signup_plan["actions"]))), actor=None, auto=True)

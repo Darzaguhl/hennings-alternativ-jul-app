@@ -53,7 +53,7 @@ class HistoryTests(TestCase):
         line(self.donor, "Poteter", status="delivered", unit="kg", quantity_received=200, estimated_value=4000, delivery_date=datetime.date(2026, 12, 22))
         line(self.donor, "Løk", status="delivered", unit="kg", quantity_confirmed=50, estimated_value=500, delivery_date=datetime.date(2026, 12, 5))
         line(self.donor, "Kaffe", status="declined", delivery_date=datetime.date(2026, 12, 1))
-        line(self.donor, "Te", status="cancelled")
+        line(self.donor, "Te", status="cancelled", delivery_date=datetime.date(2026, 12, 2))
         line(self.donor, "Eple", year=2025, status="delivered", unit="stk", quantity_received=10, delivery_date=datetime.date(2025, 12, 20))
 
         data = self.client.get(f"/api/donors/{self.donor.id}/history/").data
