@@ -171,3 +171,15 @@ class DonorIngestRateThrottle(ClientAddressMixin, AnonRateThrottle):
 
     scope = "donor_ingest"
 
+
+class ArtistFormRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The public «Vil du opptre?» form, per address."""
+
+    scope = "artist_form"
+
+
+class ArtistFormEmailRateThrottle(EmailRateThrottle):
+    """Applications from one e-mail address, from wherever they are sent."""
+
+    scope = "artist_form_email"
+

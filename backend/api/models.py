@@ -1731,9 +1731,10 @@ class DonorMessage(models.Model):
     AI_CHOICES = ((AI_PENDING, "Venter"), (AI_DONE, "Sortert"), (AI_FAILED, "Mislyktes"), (AI_OFF, "Av"))
     # Whose mail it is, decided when it is sorted: the AI calls a mail about signing up for a vakt «frivillig», and it then
     # goes to the signup list in Planlegging and is left out of the donor inbox.
-    TOPIC_DONOR, TOPIC_VOLUNTEER = "donor", "volunteer"
+    TOPIC_DONOR, TOPIC_VOLUNTEER, TOPIC_ARTIST = "donor", "volunteer", "artist"
+    TOPIC_ARTIST_CATEGORY = "artist"  # the AI category that makes a mail an artist's
     TOPIC_VOLUNTEER_CATEGORY = "frivillig"  # the AI category that makes a mail a volunteer's
-    TOPIC_CHOICES = ((TOPIC_DONOR, "Giver"), (TOPIC_VOLUNTEER, "Frivillig"))
+    TOPIC_CHOICES = ((TOPIC_DONOR, "Giver"), (TOPIC_VOLUNTEER, "Frivillig"), (TOPIC_ARTIST, "Artist"))
     # In = a donor wrote to us. Out = we wrote to a donor (a copy of mail we sent): kept as history only, so it is
     # never sorted by the AI and never waits as «new».
     DIR_IN, DIR_OUT = "in", "out"
@@ -1742,6 +1743,8 @@ class DonorMessage(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES, default=DIR_IN)
     topic = models.CharField(max_length=9, choices=TOPIC_CHOICES, default=TOPIC_DONOR, db_index=True)
+    mailbox = models.CharField(max_length=254, blank=True, help_text="Which of our mailboxes it came to (or was sent from), when fed in.")
+    artist = models.ForeignKey("ArtistApplication", on_delete=models.SET_NULL, null=True, blank=True, related_name="messages")
     volunteer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
         help_text="The registered volunteer a signup mail is from (the sender's address matches exactly one).",
@@ -1784,4 +1787,61 @@ class DonorMessage(models.Model):
 
     def __str__(self) -> str:
         return self.subject or self.body[:40]
+
+
+def current_year():
+    return datetime.date.today().year
+
+
+class ArtistApplication(models.Model):
+    """Someone who wants to perform: sent in by the website form, recognised in mail to us, or added by hand. The
+    organisers rate and decide; nothing here is decided by the AI. Personal data: admin-only, and deleted together
+    with their mail when removed."""
+
+    STATUS_NEW, STATUS_CONSIDERING, STATUS_OFFERED = "ny", "vurderes", "tilbudt"
+    STATUS_CONFIRMED, STATUS_WAITING, STATUS_DECLINED = "bekreftet", "venteliste", "takket_nei"
+    STATUS_CHOICES = (
+        (STATUS_NEW, "Ny"), (STATUS_CONSIDERING, "Vurderes"), (STATUS_OFFERED, "Tilbudt tid"),
+        (STATUS_CONFIRMED, "Bekreftet"), (STATUS_WAITING, "Venteliste"), (STATUS_DECLINED, "Takket nei"),
+    )
+    SOURCE_FORM, SOURCE_MAIL, SOURCE_MANUAL = "form", "mail", "manual"
+    SOURCE_CHOICES = ((SOURCE_FORM, "Nettskjema"), (SOURCE_MAIL, "E-post"), (SOURCE_MANUAL, "Lagt til"))
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    year = models.PositiveSmallIntegerField(default=current_year, db_index=True, help_text="The Christmas they want to play.")
+    name = models.CharField(max_length=150, help_text="The act: a person, a band, a choir.")
+    contact_name = models.CharField(max_length=150, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    genre = models.CharField(max_length=100, blank=True)
+    members = models.PositiveSmallIntegerField(null=True, blank=True)
+    description = models.TextField(max_length=3000, blank=True)
+    links = models.TextField(max_length=2000, blank=True, help_text="One address per line: music, video, a page about them.")
+    preferred_days = models.CharField(max_length=200, blank=True)
+    technical_needs = models.TextField(max_length=1000, blank=True)
+    fee = models.CharField(max_length=100, blank=True, help_text="What they ask for, in words («gratis», an amount).")
+    needs_hotel = models.BooleanField(default=False)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_NEW)
+    source = models.CharField(max_length=6, choices=SOURCE_CHOICES, default=SOURCE_MANUAL)
+    notes = models.TextField(max_length=2000, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ArtistRating(models.Model):
+    """One organiser's view of an application: one to five stars and a line, changeable."""
+
+    application = models.ForeignKey(ArtistApplication, on_delete=models.CASCADE, related_name="ratings")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="artist_ratings")
+    stars = models.PositiveSmallIntegerField()
+    comment = models.CharField(max_length=500, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        constraints = [models.UniqueConstraint(fields=["application", "user"], name="one_artist_rating_per_person")]
 

@@ -105,7 +105,7 @@ class PickupDetails(BaseModel):
 
 
 class DonorMessageSorted(BaseModel):
-    category: Literal["tilbud", "svar", "sporsmal", "avslag", "takk", "faktura", "frivillig", "annet"]
+    category: Literal["tilbud", "svar", "sporsmal", "avslag", "takk", "faktura", "frivillig", "artist", "annet"]
     urgency: Literal["haster", "vanlig"]
     summary: str
     items: list[DonatedItem]
@@ -138,7 +138,8 @@ class SortDonorMessage(Task):
         "- category: tilbud (vil gi eller tilbyr noe), svar (svarer på noe vi har spurt om, for eksempel bekrefter "
         "eller avtaler henting), sporsmal (stiller oss et spørsmål), avslag (sier nei eller kan ikke), takk, "
         "faktura (regning eller dokumentasjon), frivillig (en frivillig som skriver om å melde seg på, endre eller melde seg av en "
-        "vakt eller oppgave, eller spør om vakter; ikke en giver), annet.\n"
+        "vakt eller oppgave, eller spør om vakter; ikke en giver), artist (en artist, et band, et kor eller andre som vil "
+        "opptre hos oss, eller skriver om en opptreden; ikke en giver), annet.\n"
         "- urgency: haster hvis noe må gjøres innen et par dager (kort frist, ferskvare, henting snart), ellers vanlig.\n"
         "- summary: en til to korte setninger på norsk bokmål om hva meldingen sier. Ikke ta med navn.\n"
         "- items: hver vare eller tjeneste som tilbys eller avtales. quantity bare hvis et tall står i meldingen, "

@@ -93,6 +93,8 @@ REST_FRAMEWORK = {
         # The public donation form: per address, and per e-mail address in it.
         "donor_offer": "10/hour",
         "donor_offer_email": "3/day",
+        "artist_form": "10/hour",
+        "artist_form_email": "3/day",
         "donor_ingest": "600/hour",
         "plan": "240/hour",
         "plan_busy": "2400/hour",

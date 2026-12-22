@@ -87,6 +87,8 @@ class IngestSerializer(serializers.Serializer):
     # "out" = a copy of mail we sent. to_email = who it went to: one or several addresses, separated by ; or ,
     direction = serializers.ChoiceField(choices=["in", "out"], required=False, default="in")
     to_email = serializers.CharField(max_length=2000, required=False, allow_blank=True, default="")
+    # Which of our mailboxes the flow watches, so one inbox can hold several and be filtered by it.
+    mailbox = serializers.CharField(max_length=254, required=False, allow_blank=True, default="")
 
 
 def addresses(text):
@@ -124,13 +126,15 @@ def donor_inbox_ingest(request):
     data["from_email"], data["from_name"] = address or data["from_email"].strip(), data["from_name"] or name
     sent = data["direction"] == DonorMessage.DIR_OUT
     own = settings.DONOR_INBOX_OWN_DOMAINS
-    donor, recipients = None, []
+    donor, artist, recipients = None, None, []
     if sent:
         # Mail we sent is kept only when it went to a donor we know: that is what makes the history whole, and
         # mail to volunteers, suppliers we have no record of or each other is none of the CRM's business.
         recipients = [a for a in addresses(data["to_email"]) if a.rsplit("@", 1)[-1] not in own]
         donor = next((d for d in (donor_inbox.match_donor(a) for a in recipients) if d), None)
         if donor is None:
+            artist = next((x for x in (donor_inbox.artist_by_address(DonorMessage.SOURCE_FEED, a) for a in recipients) if x), None)
+        if donor is None and artist is None:
             return Response({"ignored": "no_donor"})
     else:
         if data["from_email"].strip().lower().rsplit("@", 1)[-1] in own:
@@ -147,7 +151,8 @@ def donor_inbox_ingest(request):
             message = donor_inbox.intake(
                 DonorMessage.SOURCE_FEED, body=body, subject=data["subject"], from_name=data["from_name"],
                 from_email=data["from_email"], external_id=data["message_id"], received_at=data["received_at"] or timezone.now(),
-                direction=data["direction"], to_email="; ".join(recipients), donor=donor,
+                direction=data["direction"], to_email="; ".join(recipients), donor=donor, artist=artist,
+                mailbox=(parseaddr(data["mailbox"])[1] or data["mailbox"]).strip().lower(),
             )
     except IntegrityError:  # the same mail arrived twice at once
         return Response({"duplicate": True})

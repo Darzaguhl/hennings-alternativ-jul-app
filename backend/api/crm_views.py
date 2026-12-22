@@ -210,7 +210,23 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         topic = self.request.query_params.get("topic")
         if topic in dict(DonorMessage.TOPIC_CHOICES):
             queryset = queryset.filter(topic=topic)
+        mailbox = self.request.query_params.get("mailbox")
+        if mailbox:
+            queryset = queryset.filter(mailbox__iexact=mailbox)
         return queryset
+
+    @action(detail=False, methods=["get"], url_path="mailboxes")
+    def mailboxes(self, request):
+        """The mailboxes mail has come from, for the filter."""
+        found = DonorMessage.objects.exclude(mailbox="").values_list("mailbox", flat=True).order_by("mailbox").distinct()
+        return Response(list(found))
+
+    @action(detail=True, methods=["post"], url_path="to-artists")
+    def to_artists(self, request, pk=None):
+        """Move this mail to the artists by hand (when the AI is off, or got it wrong)."""
+        message = self.get_object()
+        donor_inbox.to_artists(message)
+        return Response(self.get_serializer(message).data)
 
     def perform_create(self, serializer):
         data = serializer.validated_data
