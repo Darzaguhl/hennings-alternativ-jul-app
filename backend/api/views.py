@@ -1717,7 +1717,14 @@ class EventViewSet(viewsets.ModelViewSet):
             else:
                 base_url = ""
             event.ai_provider, event.ai_model, event.ai_base_url = provider, model, base_url
-            event.save(update_fields=["ai_provider", "ai_model", "ai_base_url"])
+            fields = ["ai_provider", "ai_model", "ai_base_url"]
+            if "signup_mail_mode" in request.data:
+                mode = request.data["signup_mail_mode"]
+                if mode not in dict(Event.SIGNUP_MAIL_CHOICES):
+                    return Response({"detail": "Ukjent innstilling."}, status=status.HTTP_400_BAD_REQUEST)
+                event.signup_mail_mode = mode
+                fields.append("signup_mail_mode")
+            event.save(update_fields=fields)
         since = timezone.now() - datetime.timedelta(days=30)
         usage = {}
         for row in event.ai_runs.filter(created_at__gte=since).values("task", "ok").annotate(
@@ -1733,6 +1740,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "provider": event.ai_provider,
                 "model": event.ai_model,
                 "base_url": event.ai_base_url,
+                "signup_mail_mode": event.signup_mail_mode,
                 "providers": [
                     {
                         "key": p.key,

@@ -175,7 +175,7 @@ class SettingsApiTests(AIBase):
         anthropic = next(p for p in data["providers"] if p["key"] == "anthropic")
         self.assertFalse(anthropic["configured"])
         self.assertEqual(anthropic["api_key_variable"], "ANTHROPIC_API_KEY")
-        self.assertEqual([t["name"] for t in data["tasks"]], ["classify_feedback", "sort_donor_message", "draft_donor_reply"])
+        self.assertEqual([t["name"] for t in data["tasks"]], ["classify_feedback", "sort_donor_message", "draft_donor_reply", "plan_signup_message", "draft_volunteer_reply"])
         self.assertTrue(data["tasks"][0]["data_sent"])
 
     def test_saves_a_choice_and_rejects_nonsense(self):

@@ -190,18 +190,20 @@ class DonorMessageSerializer(serializers.ModelSerializer):
     and the reply draft. Read: what the AI made of it (a suggestion)."""
 
     donor_name = serializers.CharField(source="donor.name", read_only=True, default=None)
+    volunteer_name = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
 
     class Meta:
         model = DonorMessage
         fields = [
-            "id", "received_at", "source", "direction", "to_email", "from_name", "from_email", "organisation", "phone", "subject", "body",
+            "id", "received_at", "source", "direction", "to_email", "topic", "volunteer", "volunteer_name", "signup_plan",
+            "signup_result", "from_name", "from_email", "organisation", "phone", "subject", "body",
             "donor", "donor_name", "history", "status", "handled_at",
             "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction", "draft_subject", "draft_body",
         ]
         read_only_fields = [
-            "id", "source", "direction", "to_email", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
+            "id", "source", "direction", "to_email", "topic", "volunteer", "signup_plan", "signup_result", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction",
         ]
         extra_kwargs = {"body": {"max_length": 20000}}
@@ -210,6 +212,10 @@ class DonorMessageSerializer(serializers.ModelSerializer):
         from .donor_inbox import history
 
         return history(obj.donor)
+
+    def get_volunteer_name(self, obj):
+        user = obj.volunteer
+        return (user.get_full_name().strip() or user.email) if user else None
 
 
 class DonorNoteSerializer(serializers.ModelSerializer):

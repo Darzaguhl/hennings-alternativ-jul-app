@@ -66,6 +66,24 @@ def match_donor(from_email="", organisation=""):
     return None
 
 
+# What a registered volunteer writes that is still a matter for the donor side: they offer something, or send a bill.
+DONOR_MATTERS = ("tilbud", "faktura")
+
+
+def volunteer_by_address(source, from_email):
+    """The registered volunteer a mail belongs to going by the address alone, so it lands in the signup list with or
+    without AI. None when the address is also a donor contact's (both: the AI decides by what it says, and without AI
+    it stays with the donors), and for the gift form, which is for gifts whoever fills it in."""
+    from . import signup_mail  # not at the top: it needs the views, which need this module
+
+    if source == DonorMessage.SOURCE_FORM:
+        return None
+    volunteer = signup_mail.match_volunteer(from_email)
+    if volunteer is None or DonorContact.objects.filter(email__iexact=(from_email or "").strip()).exists():
+        return None
+    return volunteer
+
+
 def history(donor) -> str:
     """What they gave the last two years, in a line, for the AI and for a person reading the message."""
     if donor is None:
@@ -92,7 +110,10 @@ def intake(source, *, body, subject="", from_name="", from_email="", organisatio
     """Add a message, match it to a donor, and start sorting it in the background. Returns the message. A sent
     message (direction out) is only history: it is already dealt with and is not sorted."""
     sent = direction == DonorMessage.DIR_OUT
+    volunteer = None if sent or donor else volunteer_by_address(source, from_email)
     message = DonorMessage.objects.create(
+        topic=DonorMessage.TOPIC_VOLUNTEER if volunteer else DonorMessage.TOPIC_DONOR,
+        volunteer=volunteer,
         direction=direction,
         to_email=(to_email or "")[:254],
         status=DonorMessage.STATUS_HANDLED if sent else DonorMessage.STATUS_NEW,
@@ -106,7 +127,7 @@ def intake(source, *, body, subject="", from_name="", from_email="", organisatio
         subject=(subject or "")[:200],
         body=str(body or "")[:20000],
         received_at=received_at or timezone.now(),
-        donor=donor or (None if sent else match_donor(from_email, organisation)),
+        donor=donor or (None if sent or volunteer else match_donor(from_email, organisation)),
     )
     if not sent:
         start_sorting(message)
@@ -149,6 +170,20 @@ def sort(message_id):
             "next_action_date": data["next_action_date"],
         }
         message.ai_model = result.model
+        # The AI catches the new ones (and says which side, for someone who is on both). A known volunteer stays one
+        # unless what they write is plainly a donor matter.
+        if data["category"] == DonorMessage.TOPIC_VOLUNTEER_CATEGORY or (
+            data["category"] not in DONOR_MATTERS and volunteer_by_address(message.source, message.from_email)
+        ):
+            message.save()
+            from . import signup_mail  # not at the top: it needs the views, which need this module
+
+            signup_mail.route(message, event)
+            return
+        # Not about a signup (any more): it belongs with the donors.
+        message.topic, message.volunteer, message.signup_plan = DonorMessage.TOPIC_DONOR, None, {}
+        if message.donor_id is None:
+            message.donor = match_donor(message.from_email, message.organisation)
         message.save()
     except Exception:  # noqa: BLE001 -- sorting must never lose the message itself
         log.warning("Could not sort donor message %s", message_id, exc_info=True)
@@ -162,6 +197,19 @@ def draft_reply(message, instruction=""):
     if event is None:
         raise AIError("disabled", "Det finnes ikke noe aktivt arrangement å hente AI-innstillingene fra.")
     first = (message.from_name or "").strip().split(" ")[0] if message.from_name else ""
+    if message.topic == DonorMessage.TOPIC_VOLUNTEER:
+        context = {
+            "first_name": first,
+            "summary": (message.signup_plan or {}).get("summary") or message.ai_summary,
+            "subject": message.subject,
+            "body": clean_body(message.body),
+            "instruction": (instruction or "").strip()[:300],
+        }
+        result = run_task(event, "draft_volunteer_reply", context)
+        message.draft_instruction = context["instruction"]
+        message.draft_subject, message.draft_body = result.data["subject"], result.data["body"]
+        message.save(update_fields=["draft_instruction", "draft_subject", "draft_body"])
+        return message
     context = {
         "donor": message.donor.name if message.donor else message.organisation,
         "history": history(message.donor),
