@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework import routers
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from .artist_views import ArtistViewSet, artist_application
 from .donor_intake_views import donor_inbox_ingest, donor_offer
 from .crm_views import (
     DonorContactViewSet, DonorMessageViewSet, DonorNoteViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
@@ -35,6 +36,7 @@ router.register(r'donors', DonorViewSet, basename='donor')
 router.register(r'donor-contacts', DonorContactViewSet, basename='donor-contact')
 router.register(r'donor-messages', DonorMessageViewSet, basename='donor-message')
 router.register(r'donor-notes', DonorNoteViewSet, basename='donor-note')
+router.register(r'artists', ArtistViewSet, basename='artist')
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'work-packages', WorkPackageViewSet, basename='work-package')
@@ -80,6 +82,7 @@ urlpatterns = [
     path('crm/summary/', crm_summary, name='crm-summary'),
     path('crm/inbox/ingest/', donor_inbox_ingest, name='donor-inbox-ingest'),
     path('public/donor-offer/', donor_offer, name='donor-offer'),
+    path('public/artist-application/', artist_application, name='artist-application'),
     path('crm/import/', crm_import, name='crm-import'),
     # The Azure sign-in (Google, Apple, Meta, e-mail code) -- see api/social_views.py.
     path('auth/social/providers/', social_providers, name='social-providers'),

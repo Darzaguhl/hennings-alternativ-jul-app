@@ -11,7 +11,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from .ai import AIError, run_task
-from .models import Donor, DonorContact, DonorMessage, Event, PlanLine
+from .models import ArtistApplication, Donor, DonorContact, DonorMessage, Event, PlanLine
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +84,49 @@ def volunteer_by_address(source, from_email):
     return volunteer
 
 
+_LINK = re.compile(r"https?://[^\s<>\"')\]]+")
+
+
+def links_in(text) -> str:
+    """The web addresses written in a text, one per line, without repeats."""
+    found = []
+    for link in _LINK.findall(str(text or "")):
+        link = link.rstrip(".,;:!?")
+        if link not in found:
+            found.append(link)
+    return "\n".join(found[:10])[:2000]
+
+
+def artist_by_address(source, from_email):
+    """The newest artist application from this address, for mail that follows one up. Not for someone who is also a
+    donor contact (the AI decides by what they say) and not for the gift form."""
+    address = (from_email or "").strip()
+    if not address or source == DonorMessage.SOURCE_FORM or DonorContact.objects.filter(email__iexact=address).exists():
+        return None
+    return ArtistApplication.objects.filter(email__iexact=address).order_by("-created_at", "-id").first()
+
+
+def to_artists(message):
+    """Move a mail to the artists: onto the sender's application, or a new one made from what the mail says."""
+    application = message.artist
+    if application is None and message.from_email:
+        application = ArtistApplication.objects.filter(email__iexact=message.from_email).order_by("-created_at", "-id").first()
+    if application is None:
+        application = ArtistApplication.objects.create(
+            source=ArtistApplication.SOURCE_MAIL,
+            name=(message.from_name or message.organisation or message.from_email or "Ukjent artist")[:150],
+            contact_name=message.from_name,
+            email=message.from_email,
+            phone=message.phone,
+            description=clean_body(message.body)[:3000],
+            links=links_in(message.body),
+        )
+    message.topic, message.artist = DonorMessage.TOPIC_ARTIST, application
+    message.donor, message.volunteer, message.signup_plan = None, None, {}
+    message.save(update_fields=["topic", "artist", "donor", "volunteer", "signup_plan"])
+    return application
+
+
 def history(donor) -> str:
     """What they gave the last two years, in a line, for the AI and for a person reading the message."""
     if donor is None:
@@ -106,14 +149,19 @@ def _ai_event():
     return Event.objects.filter(is_active=True, is_rehearsal=False).first()
 
 
-def intake(source, *, body, subject="", from_name="", from_email="", organisation="", phone="", external_id="", received_at=None, donor=None, direction=DonorMessage.DIR_IN, to_email=""):
+def intake(source, *, body, subject="", from_name="", from_email="", organisation="", phone="", external_id="", received_at=None, donor=None, direction=DonorMessage.DIR_IN, to_email="", mailbox="", artist=None):
     """Add a message, match it to a donor, and start sorting it in the background. Returns the message. A sent
     message (direction out) is only history: it is already dealt with and is not sorted."""
     sent = direction == DonorMessage.DIR_OUT
     volunteer = None if sent or donor else volunteer_by_address(source, from_email)
+    if artist is None and not (sent or donor or volunteer):
+        artist = artist_by_address(source, from_email)
+    topic = DonorMessage.TOPIC_VOLUNTEER if volunteer else DonorMessage.TOPIC_ARTIST if artist else DonorMessage.TOPIC_DONOR
     message = DonorMessage.objects.create(
-        topic=DonorMessage.TOPIC_VOLUNTEER if volunteer else DonorMessage.TOPIC_DONOR,
+        topic=topic,
         volunteer=volunteer,
+        artist=artist,
+        mailbox=(mailbox or "")[:254],
         direction=direction,
         to_email=(to_email or "")[:254],
         status=DonorMessage.STATUS_HANDLED if sent else DonorMessage.STATUS_NEW,
@@ -127,7 +175,7 @@ def intake(source, *, body, subject="", from_name="", from_email="", organisatio
         subject=(subject or "")[:200],
         body=str(body or "")[:20000],
         received_at=received_at or timezone.now(),
-        donor=donor or (None if sent or volunteer else match_donor(from_email, organisation)),
+        donor=donor or (None if sent or volunteer or artist else match_donor(from_email, organisation)),
     )
     if not sent:
         start_sorting(message)
@@ -172,13 +220,18 @@ def sort(message_id):
         message.ai_model = result.model
         # The AI catches the new ones (and says which side, for someone who is on both). A known volunteer stays one
         # unless what they write is plainly a donor matter.
+        artist_category = DonorMessage.TOPIC_ARTIST_CATEGORY
         if data["category"] == DonorMessage.TOPIC_VOLUNTEER_CATEGORY or (
-            data["category"] not in DONOR_MATTERS and volunteer_by_address(message.source, message.from_email)
+            data["category"] not in DONOR_MATTERS + (artist_category,) and volunteer_by_address(message.source, message.from_email)
         ):
             message.save()
             from . import signup_mail  # not at the top: it needs the views, which need this module
 
             signup_mail.route(message, event)
+            return
+        if data["category"] == artist_category or message.artist_id or artist_by_address(message.source, message.from_email):
+            message.save()
+            to_artists(message)
             return
         # Not about a signup (any more): it belongs with the donors.
         message.topic, message.volunteer, message.signup_plan = DonorMessage.TOPIC_DONOR, None, {}
