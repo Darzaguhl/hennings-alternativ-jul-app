@@ -1744,7 +1744,7 @@ class DonorMessage(models.Model):
     direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES, default=DIR_IN)
     topic = models.CharField(max_length=9, choices=TOPIC_CHOICES, default=TOPIC_DONOR, db_index=True)
     mailbox = models.CharField(max_length=254, blank=True, help_text="Which of our mailboxes it came to (or was sent from), when fed in.")
-    artist = models.ForeignKey("ArtistApplication", on_delete=models.SET_NULL, null=True, blank=True, related_name="messages")
+    artist = models.ForeignKey("Artist", on_delete=models.SET_NULL, null=True, blank=True, related_name="messages")
     volunteer = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
         help_text="The registered volunteer a signup mail is from (the sender's address matches exactly one).",
@@ -1793,10 +1793,59 @@ def current_year():
     return datetime.date.today().year
 
 
+class Artist(models.Model):
+    """An act we are in touch with, over the years: what a Donor is for gifts. It has contacts (mail from their
+    addresses is filed here), dated notes about calls and meetings, and an application for each Christmas they want
+    to play. Personal data: admin-only, and deleted together with their mail when removed."""
+
+    name = models.CharField(max_length=150, help_text="The act: a person, a band, a choir.")
+    genre = models.CharField(max_length=100, blank=True)
+    links = models.TextField(max_length=2000, blank=True, help_text="One address per line: music, video, a page about them.")
+    notes = models.TextField(max_length=2000, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ArtistContact(models.Model):
+    """A person to reach about an act: the artist, a bandmate, a manager."""
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="contacts")
+    name = models.CharField(max_length=150, blank=True)
+    role = models.CharField(max_length=100, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=40, blank=True)
+    is_primary = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-is_primary", "name", "email"]
+
+    def __str__(self) -> str:
+        return f"{self.name or self.email} @ {self.artist}"
+
+
+class ArtistNote(models.Model):
+    """A call, a meeting or a word in passing with an act, dated: what never came in as a message."""
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="contact_notes")
+    occurred_on = models.DateField(default=datetime.date.today)
+    kind = models.CharField(max_length=8, choices=DonorNote.KIND_CHOICES, default=DonorNote.KIND_NOTE)
+    text = models.TextField(max_length=2000)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-occurred_on", "-id"]
+
+
 class ArtistApplication(models.Model):
-    """Someone who wants to perform: sent in by the website form, recognised in mail to us, or added by hand. The
-    organisers rate and decide; nothing here is decided by the AI. Personal data: admin-only, and deleted together
-    with their mail when removed."""
+    """One act's wish to play one Christmas: sent in by the website form, recognised in mail to us, or added by hand.
+    The organisers rate and decide; nothing here is decided by the AI."""
 
     STATUS_NEW, STATUS_CONSIDERING, STATUS_OFFERED = "ny", "vurderes", "tilbudt"
     STATUS_CONFIRMED, STATUS_WAITING, STATUS_DECLINED = "bekreftet", "venteliste", "takket_nei"
@@ -1807,6 +1856,7 @@ class ArtistApplication(models.Model):
     SOURCE_FORM, SOURCE_MAIL, SOURCE_MANUAL = "form", "mail", "manual"
     SOURCE_CHOICES = ((SOURCE_FORM, "Nettskjema"), (SOURCE_MAIL, "E-post"), (SOURCE_MANUAL, "Lagt til"))
 
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="applications")
     created_at = models.DateTimeField(auto_now_add=True)
     year = models.PositiveSmallIntegerField(default=current_year, db_index=True, help_text="The Christmas they want to play.")
     name = models.CharField(max_length=150, help_text="The act: a person, a band, a choir.")
@@ -1823,7 +1873,6 @@ class ArtistApplication(models.Model):
     needs_hotel = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_NEW)
     source = models.CharField(max_length=6, choices=SOURCE_CHOICES, default=SOURCE_MANUAL)
-    notes = models.TextField(max_length=2000, blank=True)
 
     class Meta:
         ordering = ["-created_at", "-id"]
