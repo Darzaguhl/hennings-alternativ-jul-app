@@ -1894,3 +1894,58 @@ class ArtistRating(models.Model):
         ordering = ["-updated_at"]
         constraints = [models.UniqueConstraint(fields=["application", "user"], name="one_artist_rating_per_person")]
 
+
+class ProgrammeSlot(models.Model):
+    """An act on stage: a day, a time and a place. One that ends at or before the time it starts runs past midnight."""
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="slots")
+    date = models.DateField(db_index=True)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    stage = models.CharField(max_length=80, blank=True, help_text="The room or stage.")
+    note = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date", "start_time", "stage", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.artist} {self.date} {self.start_time:%H:%M}"
+
+    @property
+    def period(self):
+        start = datetime.datetime.combine(self.date, self.start_time)
+        end = datetime.datetime.combine(self.date, self.end_time)
+        return start, end if end > start else end + datetime.timedelta(days=1)
+
+
+class HotelBooking(models.Model):
+    """A hotel room for a volunteer, a leader, an artist or someone else, for some nights. Names only: nothing more is
+    kept about the person staying."""
+
+    GUEST_CHOICES = (("volunteer", "Frivillig"), ("leader", "Leder"), ("artist", "Artist"), ("other", "Annet"))
+    STATUS_REQUESTED, STATUS_CONFIRMED, STATUS_CANCELLED = "forespurt", "bekreftet", "avbestilt"
+    STATUS_CHOICES = ((STATUS_REQUESTED, "Forespurt"), (STATUS_CONFIRMED, "Bekreftet"), (STATUS_CANCELLED, "Avbestilt"))
+    PAYMENT_CHOICES = (("ukjent", "Ikke avklart"), ("sponset", "Sponset"), ("betalt", "Vi betaler"))
+
+    guest_name = models.CharField(max_length=150)
+    guest_type = models.CharField(max_length=9, choices=GUEST_CHOICES, default="volunteer")
+    artist = models.ForeignKey(Artist, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings")
+    hotel = models.CharField(max_length=100, blank=True)
+    rooms = models.PositiveSmallIntegerField(default=1)
+    check_in = models.DateField(db_index=True)
+    check_out = models.DateField()
+    status = models.CharField(max_length=9, choices=STATUS_CHOICES, default=STATUS_REQUESTED)
+    cancel_by = models.DateField(null=True, blank=True, help_text="The last day it can be cancelled without paying.")
+    payment = models.CharField(max_length=7, choices=PAYMENT_CHOICES, default="ukjent")
+    price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="NOK, for the whole stay.")
+    sponsor = models.ForeignKey(Donor, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings")
+    notes = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["check_in", "hotel", "guest_name", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.guest_name} {self.check_in}"
+
