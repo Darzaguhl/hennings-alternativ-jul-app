@@ -1930,6 +1930,10 @@ class HotelBooking(models.Model):
     STATUS_CHOICES = ((STATUS_REQUESTED, "Forespurt"), (STATUS_CONFIRMED, "Bekreftet"), (STATUS_CANCELLED, "Avbestilt"))
     PAYMENT_CHOICES = (("ukjent", "Ikke avklart"), ("sponset", "Sponset"), ("betalt", "Vi betaler"))
 
+    guest = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings",
+        help_text="The registered person the room is for: they see it on their profile. Blank for artists and others.",
+    )
     guest_name = models.CharField(max_length=150)
     guest_type = models.CharField(max_length=9, choices=GUEST_CHOICES, default="volunteer")
     artist = models.ForeignKey(Artist, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings")

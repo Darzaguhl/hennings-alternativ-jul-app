@@ -19,6 +19,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from .models import (
     AbsenceExcuse,
     Commendation,
+    HotelBooking,
     Invite,
     Membership,
     PasswordSetupToken,
@@ -75,6 +76,8 @@ def erase_user(user):
         StandingOverride.objects.filter(user=user).delete()
         AbsenceExcuse.objects.filter(user=user).delete()
         ShiftSignup.objects.filter(user=user).update(has_relevant_experience=None, experience_notes="")
+        # The room stays in the count and the accounts, without a name or a note about the person.
+        HotelBooking.objects.filter(guest=user).update(guest=None, guest_name=f"{FIRST_NAME} {LAST_NAME}", notes="")
 
         # The account itself. The e-mail address and username are freed, so the person
         # can sign up again later as someone new.

@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
+import { HotelCard } from "../../components/HotelCard";
 import { Button, Card, Screen, text } from "../../components/ui/kit";
 import { colors, theme } from "../../constants/theme";
 import { useAuth } from "../AuthContext";
@@ -109,6 +110,7 @@ export default function ProfileScreen() {
         {saved ? <Text style={text.muted}>Lagret.</Text> : null}
         <Button label="Lagre navn" busy={saving} onPress={saveName} />
       </Card>
+      <HotelCard />
       <Button label="Logg ut" variant="danger" onPress={handleLogout} />
       <Card>
         <Text style={text.heading}>Slett konto</Text>
