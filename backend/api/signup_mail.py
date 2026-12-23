@@ -18,7 +18,7 @@ from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 
-from . import notices
+from . import notices, signup_log
 from .ai import AIError, run_task
 from .models import Assignment, DonorMessage, EventCheckIn, OppgaveSlot, ShiftSignup, User
 
@@ -149,6 +149,7 @@ def _withdraw(volunteer, slot_id):
     deleted, _ = ShiftSignup.objects.filter(oppgave_slot=slot, user=volunteer).delete()
     if not deleted:
         raise SignupRefused(f"Er ikke lenger påmeldt: {slot_label(slot)}.")
+    signup_log.record(volunteer, slot, "withdraw", "email")
     _forget_placement(volunteer, slot.shift)
     return slot
 
@@ -170,6 +171,7 @@ def _signup(volunteer, slot_id):
     if refusal:
         raise SignupRefused(f"{label}: {refusal}")
     ShiftSignup.objects.create(oppgave_slot=slot, user=volunteer)
+    signup_log.record(volunteer, slot, "signup", "email")
     return slot
 
 

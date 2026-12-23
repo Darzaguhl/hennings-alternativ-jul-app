@@ -14,6 +14,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import transaction
 
+from . import signup_log
 from .inarow import breaches
 from .models import OppgaveSlot, ShiftSignup, Skill, User, X1Signup
 
@@ -319,6 +320,7 @@ def import_volunteers(event, upload, dry_run=False):
                 slot, made = OppgaveSlot.objects.get_or_create(shift=shift, skill=skill, defaults={"event": event})
                 report["slots_created"] += made
                 ShiftSignup.objects.create(oppgave_slot=slot, user=user)
+                signup_log.record(user, slot, "signup", "import")
                 report["signups_created"] += 1
 
         # The signup rules don't apply here, but the organisers should know who

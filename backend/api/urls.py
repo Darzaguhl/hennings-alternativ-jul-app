@@ -18,7 +18,7 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, request_password_setup, set_password)
+                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, signup_overview, request_password_setup, set_password)
 
 from .work_views import WorkPackageViewSet, WorkTaskViewSet
 
@@ -72,6 +72,7 @@ urlpatterns = [
     path('matserv/screen/orders/<int:order_id>/<str:action>/', mat_screen_act, name='matserv-act'),
     path('plan/', my_plan, name='my-plan'),
     path('my-hotel/', my_hotel, name='my-hotel'),
+    path('signups/', signup_overview, name='signup-overview'),
     path('my-hotel-request/', my_hotel_request, name='my-hotel-request'),
     path('plan/hotel-request/', my_plan_hotel_request, name='my-plan-hotel-request'),
     path('plan/feedback/', my_plan_feedback, name='my-plan-feedback'),

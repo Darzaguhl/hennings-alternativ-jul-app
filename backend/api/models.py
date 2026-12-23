@@ -1993,3 +1993,22 @@ class HotelRequest(models.Model):
         ordering = ["created_at", "id"]
         constraints = [models.UniqueConstraint(fields=["user", "event"], name="one_hotel_request_per_person")]
 
+
+class SignupLog(models.Model):
+    """One signup or withdrawal, kept after the signup itself is gone: the history of what a person asked for and
+    where it came from (api/signup_log.py)."""
+
+    SOURCE_CHOICES = (("web", "Nettsiden"), ("app", "Appen"), ("email", "E-post"), ("import", "Import"), ("unknown", "Ukjent"))
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="signup_log")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="signup_log")
+    shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    action = models.CharField(max_length=8, choices=(("signup", "Meldte på"), ("withdraw", "Meldte av")))
+    source = models.CharField(max_length=7, choices=SOURCE_CHOICES, default="unknown")
+    label = models.CharField(max_length=250, help_text="The vakt and oppgave as they were called then.")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["event", "user"])]
+
