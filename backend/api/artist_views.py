@@ -8,10 +8,11 @@ from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action, api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.response import Response
 
-from . import donor_inbox
+from . import artist_lookup, donor_inbox
+from .ai import AIError
 from .crm_views import IsCrmAdmin
 from .models import Artist, ArtistApplication, ArtistContact, ArtistNote, ArtistRating, current_year
-from .throttling import ArtistFormEmailRateThrottle, ArtistFormRateThrottle
+from .throttling import ArtistFormEmailRateThrottle, ArtistFormRateThrottle, ArtistLookupRateThrottle
 
 
 def _person(user):
@@ -62,15 +63,20 @@ class ArtistContactSerializer(serializers.ModelSerializer):
 class ArtistSerializer(serializers.ModelSerializer):
     contacts = ArtistContactSerializer(many=True, read_only=True)
     applications = serializers.SerializerMethodField()
+    lookup = serializers.SerializerMethodField()
 
     class Meta:
         model = Artist
-        fields = ["id", "name", "genre", "links", "notes", "is_active", "created_at", "contacts", "applications"]
+        fields = ["id", "name", "genre", "links", "notes", "is_active", "created_at", "contacts", "applications", "lookup"]
         read_only_fields = ["created_at"]
 
     def get_applications(self, obj):
         rows = sorted(obj.applications.all(), key=lambda a: (a.year, a.created_at, a.id), reverse=True)
         return ArtistApplicationSerializer(rows, many=True, context=self.context).data
+
+    def get_lookup(self, obj):
+        newest = max(obj.lookups.all(), key=lambda x: (x.created_at, x.id), default=None)
+        return artist_lookup.as_dict(newest) if newest else None
 
 
 class ArtistNoteSerializer(serializers.ModelSerializer):
@@ -117,7 +123,7 @@ class ArtistViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "patch", "delete"]
 
     def get_queryset(self):
-        return Artist.objects.prefetch_related("contacts", "applications__ratings__user")
+        return Artist.objects.prefetch_related("contacts", "applications__ratings__user", "lookups")
 
     def perform_create(self, serializer):
         """Added by hand: it gets an application for this Christmas, so it has a status to work with."""
@@ -129,6 +135,16 @@ class ArtistViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             instance.messages.all().delete()  # their mail is about nobody else
             instance.delete()
+
+    @action(detail=True, methods=["post"], url_path="lookup", throttle_classes=[ArtistLookupRateThrottle])
+    def lookup(self, request, pk=None):
+        """Search the web for this act, in the background. The result is on the artist when it is done."""
+        artist = self.get_object()
+        try:
+            artist_lookup.start(artist, request.user)
+        except AIError as err:
+            return Response({"detail": err.message}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(self.get_serializer(self.get_queryset().get(pk=artist.pk)).data, status=status.HTTP_202_ACCEPTED)
 
     @action(detail=True, methods=["get"], url_path="history")
     def history(self, request, pk=None):
@@ -156,6 +172,7 @@ class ArtistViewSet(viewsets.ModelViewSet):
             source.contact_notes.update(artist=target)
             source.slots.update(artist=target)
             source.hotel_bookings.update(artist=target)
+            source.lookups.update(artist=target)
             target.genre = target.genre or source.genre
             target.links = "\n".join(dict.fromkeys(f"{target.links}\n{source.links}".split()))[:2000]
             target.notes = f"{target.notes}\n{source.notes}".strip()[:2000]

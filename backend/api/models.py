@@ -1951,3 +1951,22 @@ class HotelBooking(models.Model):
     def __str__(self) -> str:
         return f"{self.guest_name} {self.check_in}"
 
+
+class ArtistLookup(models.Model):
+    """What was found about an act on the web (api/artist_lookup.py), when someone asked. A summary with sources, for a
+    person to weigh; it changes nothing."""
+
+    STATUS_PENDING, STATUS_DONE, STATUS_FAILED = "pending", "done", "failed"
+    STATUS_CHOICES = ((STATUS_PENDING, "Søker"), (STATUS_DONE, "Ferdig"), (STATUS_FAILED, "Mislyktes"))
+
+    artist = models.ForeignKey(Artist, on_delete=models.CASCADE, related_name="lookups")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    status = models.CharField(max_length=8, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    error = models.CharField(max_length=300, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    model = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+

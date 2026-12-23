@@ -95,6 +95,7 @@ REST_FRAMEWORK = {
         "donor_offer_email": "3/day",
         "artist_form": "10/hour",
         "artist_form_email": "3/day",
+        "artist_lookup": "30/day",
         "donor_ingest": "600/hour",
         "plan": "240/hour",
         "plan_busy": "2400/hour",

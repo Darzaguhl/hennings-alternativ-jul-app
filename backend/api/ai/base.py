@@ -34,3 +34,9 @@ class Provider:
         """Ask for an answer shaped like `schema` (a pydantic model class). Returns a Completion whose
         `data` is a dict already validated against it. Raises AIError."""
         raise NotImplementedError
+
+    def research(self, *, system, user, report_tool, model, max_tokens):
+        """Look something up on the web and hand back the findings through `report_tool` (a tool definition). Returns
+        a Completion whose `data` is that tool's input plus `seen_urls`, the pages actually found or read. Raises
+        AIError; only providers with web search can do it."""
+        raise AIError("unsupported", "Nettoppslag virker bare med Claude (Anthropic) som leverandør.")

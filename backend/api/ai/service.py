@@ -45,14 +45,19 @@ def run_task(event, task_name, context):
     model = event.ai_model or provider.default_model
     started = time.monotonic()
     try:
-        completion = provider.complete_json(
-            system=task.system,
-            user=task.user(context),
-            schema=task.schema,
-            model=model,
-            base_url=event.ai_base_url,
-            max_tokens=task.max_tokens,
-        )
+        if task.research:
+            completion = provider.research(
+                system=task.system, user=task.user(context), report_tool=task.report_tool, model=model, max_tokens=task.max_tokens
+            )
+        else:
+            completion = provider.complete_json(
+                system=task.system,
+                user=task.user(context),
+                schema=task.schema,
+                model=model,
+                base_url=event.ai_base_url,
+                max_tokens=task.max_tokens,
+            )
         data = task.clean(completion.data, context)
     except AIError as err:
         _log(event, task_name, provider_key, model, started, ok=False, code=err.code)
