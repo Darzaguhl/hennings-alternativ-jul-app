@@ -59,8 +59,8 @@ class ApprovalTests(SignupRuleBase):
     def test_denying_takes_the_signups_away_and_approving_brings_them_back_in_order(self):
         for slot in (self.slot(1, "Vertskap"), self.slot(1, "Buffet")):
             self.post(slot)
-        self.decide("approve", 1)
-        Assignment.objects.create(oppgave_slot=self.slot(1, "Buffet"), user=self.volunteer, confirmed_by=self.admin)
+        Assignment.objects.create(oppgave_slot=self.slot(1, "Buffet"), user=self.volunteer, confirmed_by=self.admin)  # approves
+        VaktDecision.objects.update(status=VaktDecision.WAITING)
         self.decide("deny", 1)
         self.assertEqual((self.status(1), ShiftSignup.objects.count(), Assignment.objects.count()), ("denied", 0, 0))
         (person,) = signup_log.everyone(self.event)
@@ -70,19 +70,29 @@ class ApprovalTests(SignupRuleBase):
         self.assertEqual([(v["status"], [c["name"] for c in v["choices"]]) for v in person["vakter"]], [("approved", ["Vertskap", "Buffet"])])
         self.assertEqual(
             list(SignupLog.objects.filter(source="admin").order_by("id").values_list("action", flat=True)),
-            ["approve", "deny", "approve"],
+            ["deny", "approve"],
         )
 
     def test_signing_up_again_after_a_no_waits_again_and_a_swap_after_a_yes_does_not(self):
         buffet, kitchen = self.slot(1, "Buffet"), self.slot(1, "Kjøkken")
         self.post(buffet)
-        self.decide("cancel", 1)
+        self.decide("deny", 1)
         self.post(buffet)
         self.assertEqual(self.status(1), "waiting")
         self.decide("approve", 1)
         self.post(buffet, "withdraw")
         self.post(kitchen)
         self.assertEqual(self.status(1), "approved")
+
+    def test_a_no_is_for_the_waiting_and_an_approved_signup_is_cancelled(self):
+        self.post(self.slot(1, "Buffet"))
+        self.assertEqual(self.decide("cancel", 1).data, {"changed": []})
+        self.decide("approve", 1)
+        self.told.reset_mock()
+        self.assertEqual(self.decide("deny", 1).data, {"changed": []})
+        self.assertEqual((self.status(1), ShiftSignup.objects.count(), self.told.call_count), ("approved", 1, 0))
+        self.assertEqual(self.decide("cancel", 1).data, {"changed": [self.shifts[0].id]})
+        self.assertEqual((self.status(1), ShiftSignup.objects.count()), ("cancelled", 0))
 
     def test_withdrawing_an_unanswered_signup_leaves_no_question(self):
         buffet = self.slot(1, "Buffet")

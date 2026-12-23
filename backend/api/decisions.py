@@ -16,6 +16,9 @@ from .models import Assignment, OppgaveSlot, Shift, ShiftSignup, SignupLog, User
 APPROVE, DENY, CANCEL = "approve", "deny", "cancel"
 _STATUS_OF = {APPROVE: VaktDecision.APPROVED, DENY: VaktDecision.DENIED, CANCEL: VaktDecision.CANCELLED}
 _REFUSED = (VaktDecision.DENIED, VaktDecision.CANCELLED)
+# A no answers a question still open; what has been approved is called off instead. Held here too, so that a page
+# that is out of date never tells an approved person «we can't take you».
+_ANSWERS = {APPROVE: (VaktDecision.WAITING, *_REFUSED), DENY: (VaktDecision.WAITING,), CANCEL: (VaktDecision.APPROVED,)}
 
 
 def approved_only(signups):
@@ -70,7 +73,7 @@ def decide(event, volunteer, shift_ids, action, message, by):
             row = VaktDecision.objects.filter(user=volunteer, shift=shift).first()
             signups = ShiftSignup.objects.filter(user=volunteer, shift=shift)
             current = row.status if row else (VaktDecision.APPROVED if signups.exists() else None)
-            if current is None or current == status:
+            if current not in _ANSWERS[action]:
                 continue
             row = row or VaktDecision(user=volunteer, shift=shift, event=event)
             if status == VaktDecision.APPROVED:
@@ -80,7 +83,7 @@ def decide(event, volunteer, shift_ids, action, message, by):
                         if pk in slots:
                             ShiftSignup.objects.get_or_create(oppgave_slot=slots[pk], user=volunteer)
                     row.wishes = []
-            elif current not in _REFUSED:
+            else:
                 # In the order they were ticked, so turning it around restores the priorities.
                 row.wishes = list(signups.order_by("created_at", "pk").values_list("oppgave_slot_id", flat=True))
                 signups.delete()
