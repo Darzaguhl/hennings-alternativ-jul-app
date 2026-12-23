@@ -63,7 +63,7 @@ class HotelBookingSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = HotelBooking
-        extra_kwargs = {"guest_name": {"required": False}}
+        extra_kwargs = {"guest_name": {"required": False, "allow_blank": True}}
         fields = [
             "id", "guest", "guest_name", "guest_type", "artist", "artist_name", "hotel", "hotel_name", "rooms", "check_in", "check_out", "status",
             "cancel_by", "payment", "price", "sponsor", "sponsor_name", "notes",

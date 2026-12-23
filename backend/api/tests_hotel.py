@@ -49,6 +49,15 @@ class AssigningTests(Base):
         reply, told = self.change("post", "/api/hotel-bookings/", self.body(guest=None, guest_name="Gjest"))
         self.assertEqual((reply.status_code, told), (201, []))
 
+    def test_exactly_what_the_dashboard_sends_is_accepted(self):
+        sent = self.body(guest_name="", guest_type="volunteer", artist=None, hotel=None, rooms=1, status="bekreftet", cancel_by=None,
+                         payment="ukjent", price=None, sponsor=None, notes="")
+        reply, _ = self.change("post", "/api/hotel-bookings/", sent)
+        self.assertEqual((reply.status_code, reply.data["guest_name"]), (201, "Kari Test"))
+        reply, _ = self.change("post", "/api/hotel-bookings/", {**sent, "guest": None})
+        self.assertEqual(reply.status_code, 400)
+        self.assertIn("Skriv hvem", str(reply.data))
+
     def test_they_are_told_when_a_room_is_confirmed_changed_and_taken_away(self):
         reply, told = self.change("post", "/api/hotel-bookings/", self.body(status="forespurt"))
         url = f"/api/hotel-bookings/{reply.data['id']}/"
