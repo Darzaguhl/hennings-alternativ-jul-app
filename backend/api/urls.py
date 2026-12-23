@@ -5,7 +5,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from .artist_views import (
     ArtistApplicationViewSet, ArtistContactViewSet, ArtistNoteViewSet, ArtistViewSet, artist_application,
 )
-from .calendar_views import HotelBookingViewSet, ProgrammeSlotViewSet
+from .calendar_views import HotelBookingViewSet, HotelRequestViewSet, ProgrammeSlotViewSet
 from .donor_intake_views import donor_inbox_ingest, donor_offer
 from .crm_views import (
     DonorContactViewSet, DonorMessageViewSet, DonorNoteViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
@@ -18,7 +18,7 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_feedback, my_hotel, request_password_setup, set_password)
+                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, request_password_setup, set_password)
 
 from .work_views import WorkPackageViewSet, WorkTaskViewSet
 
@@ -45,6 +45,7 @@ router.register(r'artist-contacts', ArtistContactViewSet, basename='artist-conta
 router.register(r'artist-notes', ArtistNoteViewSet, basename='artist-note')
 router.register(r'programme', ProgrammeSlotViewSet, basename='programme-slot')
 router.register(r'hotel-bookings', HotelBookingViewSet, basename='hotel-booking')
+router.register(r'hotel-requests', HotelRequestViewSet, basename='hotel-request')
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'work-packages', WorkPackageViewSet, basename='work-package')
@@ -71,6 +72,8 @@ urlpatterns = [
     path('matserv/screen/orders/<int:order_id>/<str:action>/', mat_screen_act, name='matserv-act'),
     path('plan/', my_plan, name='my-plan'),
     path('my-hotel/', my_hotel, name='my-hotel'),
+    path('my-hotel-request/', my_hotel_request, name='my-hotel-request'),
+    path('plan/hotel-request/', my_plan_hotel_request, name='my-plan-hotel-request'),
     path('plan/feedback/', my_plan_feedback, name='my-plan-feedback'),
 
     # Public: admin/staff invite accept flow

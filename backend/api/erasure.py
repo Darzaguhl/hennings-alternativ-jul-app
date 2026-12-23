@@ -20,6 +20,7 @@ from .models import (
     AbsenceExcuse,
     Commendation,
     HotelBooking,
+    HotelRequest,
     Invite,
     Membership,
     PasswordSetupToken,
@@ -77,6 +78,7 @@ def erase_user(user):
         AbsenceExcuse.objects.filter(user=user).delete()
         ShiftSignup.objects.filter(user=user).update(has_relevant_experience=None, experience_notes="")
         # The room stays in the count and the accounts, without a name or a note about the person.
+        HotelRequest.objects.filter(user=user).delete()
         HotelBooking.objects.filter(guest=user).update(guest=None, guest_name=f"{FIRST_NAME} {LAST_NAME}", notes="")
 
         # The account itself. The e-mail address and username are freed, so the person

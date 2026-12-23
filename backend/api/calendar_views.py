@@ -1,12 +1,13 @@
 """The booking calendar: the programme (who plays where and when) and hotel bookings. Admin and eier only."""
 
 from django.db import transaction
-from rest_framework import serializers, viewsets
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from . import hotel as hotel_rooms
 from .crm_views import IsCrmAdmin
-from .models import Donor, HotelBooking, ProgrammeSlot
+from .models import Donor, HotelBooking, HotelRequest, ProgrammeSlot
 
 
 class ProgrammeSlotSerializer(serializers.ModelSerializer):
@@ -60,14 +61,23 @@ class HotelBookingSerializer(serializers.ModelSerializer):
     artist_name = serializers.CharField(source="artist.name", read_only=True, default=None)
     sponsor_name = serializers.CharField(source="sponsor.name", read_only=True, default=None)
     hotel_name = serializers.CharField(source="hotel.name", read_only=True, default=None)
+    artist_email = serializers.SerializerMethodField()
 
     class Meta:
         model = HotelBooking
         extra_kwargs = {"guest_name": {"required": False, "allow_blank": True}}
         fields = [
             "id", "guest", "guest_name", "guest_type", "artist", "artist_name", "hotel", "hotel_name", "rooms", "check_in", "check_out", "status",
-            "cancel_by", "payment", "price", "sponsor", "sponsor_name", "notes",
+            "cancel_by", "payment", "price", "sponsor", "sponsor_name", "notes", "told_at", "artist_email",
         ]
+        read_only_fields = ["told_at"]
+
+    def get_artist_email(self, obj):
+        """Where news about an artist's room goes."""
+        if obj.guest_id or not obj.artist_id:
+            return ""
+        contact = hotel_rooms.artist_contact(obj.artist)
+        return contact.email if contact else ""
 
     def validate_hotel(self, value):
         if value and value.kind != Donor.KIND_HOTEL:
@@ -121,3 +131,51 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
             before = hotel_rooms.snapshot(instance)
             instance.delete()
             hotel_rooms.tell(before, None)
+
+    @action(detail=True, methods=["post"], url_path="send")
+    def send(self, request, pk=None):
+        """E-mail the artist about a confirmed room again (the first one goes by itself)."""
+        booking = self.get_object()
+        contact = None if booking.guest_id else hotel_rooms.artist_contact(booking.artist)
+        if booking.status != HotelBooking.STATUS_CONFIRMED or contact is None:
+            raise serializers.ValidationError({"detail": "Bare bekreftede rom til en artist med e-postadresse kan sendes."})
+        news = hotel_rooms.snapshot(booking)
+        line = f"Vi har bestilt hotellrom til {news['name']}: {hotel_rooms._describe(news['what'])}."
+        if not hotel_rooms.mail_artist(booking.pk, contact.email, contact.name, "Hotellrom – Hennings Alternativ Jul", line):
+            return Response({"detail": "E-posten kunne ikke sendes. Sjekk oppsettet hos Resend."}, status=status.HTTP_502_BAD_GATEWAY)
+        booking.refresh_from_db()
+        return Response(self.get_serializer(booking).data)
+
+
+class HotelRequestSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+    email = serializers.CharField(source="user.email", read_only=True)
+    status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = HotelRequest
+        fields = ["id", "user", "name", "email", "check_in", "check_out", "note", "status", "created_at"]
+
+    def get_name(self, obj):
+        return obj.user.get_full_name().strip() or obj.user.email or obj.user.username
+
+    def get_status(self, obj):
+        return hotel_rooms.request_status(obj)
+
+
+class HotelRequestViewSet(viewsets.ReadOnlyModelViewSet):
+    """Who has asked for a room for the current arrangement."""
+
+    serializer_class = HotelRequestSerializer
+    permission_classes = [IsCrmAdmin]
+
+    def get_queryset(self):
+        return HotelRequest.objects.filter(event=hotel_rooms.active_event()).select_related("user", "event")
+
+    @action(detail=True, methods=["post"], url_path="decline")
+    def decline(self, request, pk=None):
+        asked = self.get_object()
+        with transaction.atomic():
+            hotel_rooms.decline(asked)
+        return Response(self.get_serializer(asked).data)
+

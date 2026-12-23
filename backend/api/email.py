@@ -68,6 +68,42 @@ def send_invite_email(invite) -> bool:
         return False
 
 
+def send_hotel_email(to, name, subject, line) -> bool:
+    """A hotel booking, to someone without an account (an act's contact). True only when it was really handed over
+    to be sent, so «sendt» is never shown for a mail that went nowhere. Never raises."""
+
+    import html
+
+    if not to or is_invented(to):
+        return False
+    if not settings.RESEND_API_KEY:
+        logger.info("RESEND_API_KEY not set; skipping hotel e-mail.")
+        return False
+    payload = {
+        "from": settings.RESEND_FROM_EMAIL,
+        "to": [to],
+        "reply_to": "post@alternativjul.no",
+        "subject": subject,
+        "html": (
+            f"<p>Hei{' ' + html.escape(name) if name else ''}!</p><p>{html.escape(line)}</p>"
+            f"<p>Spørsmål? Svar på denne e-posten, eller skriv til post@alternativjul.no.</p>"
+            f"<p>Vi gleder oss til å se dere!</p>"
+        ),
+    }
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return 200 <= response.status < 300
+    except urllib.error.URLError as exc:
+        logger.error("Failed to send hotel e-mail: %s", exc)
+        return False
+
+
 def send_access_removed_email(user, event, role) -> bool:
     """Tell an eier or admin that their access was taken away, so it never happens unnoticed. Never raises."""
 
