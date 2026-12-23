@@ -133,7 +133,8 @@ export default function VakterScreen() {
             {visible
               .filter((s) => s.date === day)
               .map((shift) => {
-                const own = slotsFor(shift.id).filter((s) => mySlots.has(s.id));
+                // In the order of priority, as the server lists them.
+                const own = (schedule?.signups ?? []).filter((s) => s.shift === shift.id);
                 const expanded = open === shift.id;
                 return (
                   <Card key={shift.id}>
@@ -153,15 +154,20 @@ export default function VakterScreen() {
                       <View style={styles.badges}>
                         {own.map((s) => (
                           <Badge
-                            key={s.id}
+                            key={s.slot}
                             tone="success"
-                            label={assignedSlots.has(s.id) ? `${s.skill_name} · tildelt` : s.skill_name}
+                            label={`${s.choice ? `${s.choice}. ` : ""}${s.skill_name}${assignedSlots.has(s.slot) ? " · tildelt" : ""}`}
                           />
                         ))}
                         {shift.is_critical && <Badge tone="warning" label="Krever erfaring" />}
                       </View>
                     )}
                     {problem?.shift === shift.id ? <Text style={text.error}>{problem.message}</Text> : null}
+                    {expanded && slotsFor(shift.id).length > 0 && shift.date >= today ? (
+                      <Text style={text.muted}>
+                        Velg i den rekkefølgen du helst vil: den første er førstevalget. «Hva som helst» kan legges til i tillegg.
+                      </Text>
+                    ) : null}
                     {expanded && slotsFor(shift.id).length === 0 ? (
                       <Text style={text.muted}>Ingen oppgaver er lagt på denne vakten ennå.</Text>
                     ) : null}
