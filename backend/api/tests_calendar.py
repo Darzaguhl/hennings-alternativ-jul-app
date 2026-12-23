@@ -1,10 +1,12 @@
 """The programme and the hotel bookings."""
 import datetime
+from unittest import mock
 
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from .models import Artist, HotelBooking, Membership, ProgrammeSlot, User
+from . import donor_inbox
+from .models import Artist, Donor, DonorContact, HotelBooking, Membership, ProgrammeSlot, User
 from .tests import make_event
 
 
@@ -55,7 +57,8 @@ class HotelTests(Base):
         return self.client.post("/api/hotel-bookings/", {"guest_name": "Ada", "check_in": "2026-12-24", "check_out": "2026-12-26", **extra}, format="json")
 
     def test_a_booking_can_be_made_and_followed_up(self):
-        made = self.book(guest_type="artist", artist=self.trio.id, hotel="Hotellet", cancel_by="2026-12-20", payment="sponset", price="2400.00")
+        hotel = Donor.objects.create(name="Hotellet", kind="hotel")
+        made = self.book(guest_type="artist", artist=self.trio.id, hotel=hotel.id, cancel_by="2026-12-20", payment="sponset", price="2400.00")
         self.assertEqual((made.status_code, made.data["status"], made.data["artist_name"]), (201, "forespurt", "Trio"))
         done = self.client.patch(f"/api/hotel-bookings/{made.data['id']}/", {"status": "bekreftet"}, format="json")
         self.assertEqual(done.data["status"], "bekreftet")
@@ -84,3 +87,51 @@ class TogetherTests(Base):
         self.client.force_authenticate(self.leder)
         for url in ("/api/programme/", "/api/hotel-bookings/"):
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+
+class HotelContactTests(Base):
+    """A hotel is a contact like a giver: its mail lands on its history, and bookings point at it."""
+
+    def arrive(self, from_email="resepsjon@testhotell.no"):
+        with mock.patch("api.donor_inbox.start_sorting"):
+            return donor_inbox.intake("feed", body="Vi har tre rom.", subject="Rom", from_email=from_email, from_name="Resepsjonen")
+
+    def test_a_booking_can_only_point_at_a_hotel_and_the_list_can_be_asked_for_hotels(self):
+        giver = Donor.objects.create(name="Mat AS")
+        hotel = Donor.objects.create(name="Testhotell", kind="hotel")
+        bad = self.client.post("/api/hotel-bookings/", {"guest_name": "A", "check_in": "2026-12-24", "check_out": "2026-12-25", "hotel": giver.id}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual([d["id"] for d in self.client.get("/api/donors/?kind=hotel").data], [hotel.id])
+
+    def test_adding_the_hotels_address_pulls_in_earlier_mail_and_later_mail_lands_there(self):
+        early = self.arrive()
+        hotel = Donor.objects.create(name="Testhotell", kind="hotel")
+        self.client.post("/api/donor-contacts/", {"donor": hotel.id, "email": "Resepsjon@testhotell.no"}, format="json")
+        early.refresh_from_db()
+        self.assertEqual((early.donor, self.arrive().donor), (hotel, hotel))
+        events = self.client.get(f"/api/donors/{hotel.id}/history/").data["events"]
+        self.assertEqual([e["body"] for e in events], ["Vi har tre rom."] * 2)
+
+    def test_adding_a_givers_address_moves_nothing(self):
+        early = self.arrive("ola@matas.no")
+        giver = Donor.objects.create(name="Mat AS")
+        self.client.post("/api/donor-contacts/", {"donor": giver.id, "email": "ola@matas.no"}, format="json")
+        early.refresh_from_db()
+        self.assertIsNone(early.donor)
+
+    def test_a_mail_can_be_turned_into_a_hotel_with_one_click(self):
+        message = self.arrive()
+        other = self.arrive()
+        reply = self.client.post(f"/api/donor-messages/{message.id}/to-hotel/")
+        self.assertEqual(reply.status_code, 200, reply.data)
+        hotel = Donor.objects.get()
+        other.refresh_from_db()
+        self.assertEqual((hotel.name, hotel.kind, hotel.contacts.get().email, other.donor), ("Testhotell", "hotel", "resepsjon@testhotell.no", hotel))
+        self.client.post(f"/api/donor-messages/{message.id}/to-hotel/")
+        self.assertEqual((Donor.objects.count(), DonorContact.objects.count()), (1, 1))
+
+    def test_merging_two_records_of_a_hotel_keeps_the_bookings(self):
+        keep, dupe = Donor.objects.create(name="Testhotell", kind="hotel"), Donor.objects.create(name="Test Hotell", kind="hotel")
+        HotelBooking.objects.create(guest_name="Ada", hotel=dupe, check_in=datetime.date(2026, 12, 24), check_out=datetime.date(2026, 12, 25))
+        self.client.post(f"/api/donors/{dupe.id}/merge/", {"into": keep.id}, format="json")
+        self.assertEqual(HotelBooking.objects.get().hotel, keep)

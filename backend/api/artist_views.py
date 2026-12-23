@@ -106,7 +106,7 @@ def history(artist):
                        "start_time": s.start_time.strftime("%H:%M"), "end_time": s.end_time.strftime("%H:%M"), "stage": s.stage})
     for h in artist.hotel_bookings.all():
         events.append({"type": "hotel", "id": h.id, "date": h.check_in.isoformat(), "at": h.created_at.isoformat(),
-                       "check_out": h.check_out.isoformat(), "hotel": h.hotel, "guest_name": h.guest_name, "status": h.status})
+                       "check_out": h.check_out.isoformat(), "hotel": h.hotel.name if h.hotel else "", "guest_name": h.guest_name, "status": h.status})
     events.sort(key=lambda e: (e["date"], e["at"]), reverse=True)
     return {"events": events}
 

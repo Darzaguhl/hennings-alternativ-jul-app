@@ -1345,7 +1345,9 @@ class Donor(models.Model):
     KIND_COMPANY = "company"
     KIND_INDIVIDUAL = "individual"
     KIND_OTHER = "other"
-    KIND_CHOICES = ((KIND_COMPANY, "Company"), (KIND_INDIVIDUAL, "Individual"), (KIND_OTHER, "Other"))
+    # A hotel we book rooms with: contacts and history like a giver's, but kept apart from the givers.
+    KIND_HOTEL = "hotel"
+    KIND_CHOICES = ((KIND_COMPANY, "Company"), (KIND_INDIVIDUAL, "Individual"), (KIND_OTHER, "Other"), (KIND_HOTEL, "Hotel"))
 
     REL_SPONSOR = "sponsor"
     REL_SUPPLIER = "supplier"
@@ -1931,7 +1933,7 @@ class HotelBooking(models.Model):
     guest_name = models.CharField(max_length=150)
     guest_type = models.CharField(max_length=9, choices=GUEST_CHOICES, default="volunteer")
     artist = models.ForeignKey(Artist, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings")
-    hotel = models.CharField(max_length=100, blank=True)
+    hotel = models.ForeignKey(Donor, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_stays")
     rooms = models.PositiveSmallIntegerField(default=1)
     check_in = models.DateField(db_index=True)
     check_out = models.DateField()

@@ -88,6 +88,8 @@ class DonorViewSet(viewsets.ModelViewSet):
             ).distinct()
         if params.get("relationship"):
             queryset = queryset.filter(relationship=params["relationship"])
+        if params.get("kind"):
+            queryset = queryset.filter(kind=params["kind"])
         if params.get("active") in ("true", "1"):
             queryset = queryset.filter(is_active=True)
         return queryset
@@ -143,6 +145,8 @@ class DonorViewSet(viewsets.ModelViewSet):
             source.lines_arranged.update(via_donor=target)
             # The history goes with them: messages would lose their donor, notes would be deleted with it.
             source.messages.update(donor=target)
+            source.hotel_stays.update(hotel=target)
+            source.hotel_bookings.update(sponsor=target)
             source.contact_notes.update(donor=target)
             if source.notes:
                 target.notes = f"{target.notes}\n{source.notes}".strip()
@@ -161,6 +165,13 @@ class DonorViewSet(viewsets.ModelViewSet):
 class DonorContactViewSet(viewsets.ModelViewSet):
     serializer_class = DonorContactSerializer
     permission_classes = [IsCrmAdmin]
+
+    # A hotel's address also files earlier mail from it on the hotel.
+    def perform_create(self, serializer):
+        donor_inbox.pull_in_hotel_mail(serializer.save())
+
+    def perform_update(self, serializer):
+        donor_inbox.pull_in_hotel_mail(serializer.save())
 
     def get_queryset(self):
         queryset = DonorContact.objects.all()
@@ -220,6 +231,13 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         """The mailboxes mail has come from, for the filter."""
         found = DonorMessage.objects.exclude(mailbox="").values_list("mailbox", flat=True).order_by("mailbox").distinct()
         return Response(list(found))
+
+    @action(detail=True, methods=["post"], url_path="to-hotel")
+    def to_hotel(self, request, pk=None):
+        """This sender is a hotel: make (or find) it, with the sender as a contact, and file the mail on it."""
+        message = self.get_object()
+        donor_inbox.to_hotel(message)
+        return Response(self.get_serializer(message).data)
 
     @action(detail=True, methods=["post"], url_path="to-artists")
     def to_artists(self, request, pk=None):

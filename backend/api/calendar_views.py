@@ -4,7 +4,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.response import Response
 
 from .crm_views import IsCrmAdmin
-from .models import HotelBooking, ProgrammeSlot
+from .models import Donor, HotelBooking, ProgrammeSlot
 
 
 class ProgrammeSlotSerializer(serializers.ModelSerializer):
@@ -57,13 +57,19 @@ class ProgrammeSlotViewSet(viewsets.ModelViewSet):
 class HotelBookingSerializer(serializers.ModelSerializer):
     artist_name = serializers.CharField(source="artist.name", read_only=True, default=None)
     sponsor_name = serializers.CharField(source="sponsor.name", read_only=True, default=None)
+    hotel_name = serializers.CharField(source="hotel.name", read_only=True, default=None)
 
     class Meta:
         model = HotelBooking
         fields = [
-            "id", "guest_name", "guest_type", "artist", "artist_name", "hotel", "rooms", "check_in", "check_out", "status",
+            "id", "guest_name", "guest_type", "artist", "artist_name", "hotel", "hotel_name", "rooms", "check_in", "check_out", "status",
             "cancel_by", "payment", "price", "sponsor", "sponsor_name", "notes",
         ]
+
+    def validate_hotel(self, value):
+        if value and value.kind != Donor.KIND_HOTEL:
+            raise serializers.ValidationError("Velg et hotell.")
+        return value
 
     def validate(self, attrs):
         check_in = attrs.get("check_in", getattr(self.instance, "check_in", None))
@@ -81,4 +87,4 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
     serializer_class = HotelBookingSerializer
     permission_classes = [IsCrmAdmin]
     http_method_names = ["get", "post", "patch", "delete"]
-    queryset = HotelBooking.objects.select_related("artist", "sponsor")
+    queryset = HotelBooking.objects.select_related("artist", "sponsor", "hotel")
