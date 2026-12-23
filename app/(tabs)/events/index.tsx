@@ -176,6 +176,7 @@ export default function TodayScreen() {
                 {next.map((s) => (
                   <Badge key={s.slot} label={s.skill_name} />
                 ))}
+                {next[0].approval === "waiting" && <Badge tone="warning" label="Venter på godkjenning" />}
               </View>
             </Card>
           ) : (
@@ -193,6 +194,7 @@ export default function TodayScreen() {
                   <Text style={text.muted}>
                     {dayLabel(group[0].date)} · {timeRange(group[0].start_time, group[0].end_time)} ·{" "}
                     {group.map((s) => s.skill_name).join(", ")}
+                    {group[0].approval === "waiting" ? " · venter på godkjenning" : ""}
                   </Text>
                 </View>
               ))}
