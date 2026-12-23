@@ -13,6 +13,14 @@ type Asking = {
   request: { nights: string[]; note: string; status: "waiting" | "booked" | "declined" } | null;
 };
 
+// A night is named by the morning after: «natt til 25.» is the one you check in on the 24th.
+const nightTo = (night: string) => {
+  const next = new Date(`${night}T12:00:00`);
+  next.setDate(next.getDate() + 1);
+  const month = String(next.getMonth() + 1).padStart(2, "0");
+  return `Natt til ${dayLabel(`${next.getFullYear()}-${month}-${String(next.getDate()).padStart(2, "0")}`).toLowerCase()}`;
+};
+
 const ANSWER = {
   waiting: "Sendt. Vi gir beskjed når vi har svar.",
   booked: "Du har fått rom.",
@@ -103,7 +111,7 @@ export function HotelCard() {
                   onPress={() => setNights(on ? nights.filter((n) => n !== night) : [...nights, night])}
                   style={[styles.night, on && styles.nightOn]}
                 >
-                  <Text style={on ? styles.nightTextOn : styles.nightText}>{dayLabel(night)}</Text>
+                  <Text style={on ? styles.nightTextOn : styles.nightText}>{nightTo(night)}</Text>
                 </Pressable>
               );
             })}
