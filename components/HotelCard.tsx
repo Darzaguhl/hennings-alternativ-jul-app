@@ -10,7 +10,7 @@ type Room = { id: number; hotel: string; check_in: string; check_out: string; ro
 type Asking = {
   can_ask: boolean;
   nights: string[];
-  request: { nights: string[]; note: string; status: "waiting" | "booked" | "declined" } | null;
+  request: { nights: string[]; note: string; status: "waiting" | "pending" | "booked" | "declined" } | null;
 };
 
 // A night is named by the morning after: «natt til 25.» is the one you check in on the 24th.
@@ -23,6 +23,7 @@ const nightTo = (night: string) => {
 
 const ANSWER = {
   waiting: "Sendt. Vi gir beskjed når vi har svar.",
+  pending: "Vi har spurt hotellet. Du får beskjed når det er bekreftet.",
   booked: "Du har fått rom.",
   declined: "Vi kunne dessverre ikke tilby rom.",
 };

@@ -160,14 +160,16 @@ def may_ask(user, event):
     )
 
 
-def booked_for(request):
-    return HotelBooking.objects.filter(
-        guest=request.user, check_in__lt=request.check_out, check_out__gt=request.check_in
-    ).exclude(status=HotelBooking.STATUS_CANCELLED).exists()
-
-
 def request_status(request):
-    return "booked" if booked_for(request) else "declined" if request.declined_at else "waiting"
+    """waiting: not answered. pending: asked for at a hotel, not confirmed. booked: confirmed. declined: no."""
+    found = set(
+        HotelBooking.objects.filter(guest=request.user, check_in__lt=request.check_out, check_out__gt=request.check_in)
+        .exclude(status=HotelBooking.STATUS_CANCELLED)
+        .values_list("status", flat=True)
+    )
+    if found:
+        return "booked" if HotelBooking.STATUS_CONFIRMED in found else "pending"
+    return "declined" if request.declined_at else "waiting"
 
 
 def request_state(user, event):

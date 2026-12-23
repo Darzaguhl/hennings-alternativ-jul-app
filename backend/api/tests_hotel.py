@@ -217,7 +217,9 @@ class AskingTests(Base):
         self.ask(self.nights[1:3])
         (row,) = self.client.get("/api/hotel-requests/").data
         self.assertEqual((row["name"], row["status"]), ("Kari Test", "waiting"))
-        self.change("post", "/api/hotel-bookings/", self.body(check_in=row["check_in"], check_out=row["check_out"]))
+        made, _ = self.change("post", "/api/hotel-bookings/", self.body(check_in=row["check_in"], check_out=row["check_out"], status="forespurt"))
+        self.assertEqual(self.client.get("/api/hotel-requests/").data[0]["status"], "pending")  # not «you have a room» yet
+        self.change("patch", f"/api/hotel-bookings/{made.data['id']}/", {"status": "bekreftet"})
         self.assertEqual(self.client.get("/api/hotel-requests/").data[0]["status"], "booked")
         HotelBooking.objects.all().delete()
         reply, told = self.change("post", f"/api/hotel-requests/{row['id']}/decline/")
