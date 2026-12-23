@@ -21,6 +21,7 @@ from .models import (
     VaktDecision,
     AbsenceExcuse,
     Commendation,
+    DriveRun,
     HotelBooking,
     HotelRequest,
     Invite,
@@ -71,6 +72,10 @@ def erase_user(user):
         Membership.objects.filter(user=user).delete()  # check-in staff access
         X1Signup.objects.filter(user=user).delete()
         SignupNote.objects.filter(user=user).delete()
+        DriveRun.objects.filter(driver=user).update(driver=None)
+        user.drive_runs_helped.clear()
+        for run in DriveRun.objects.filter(told=user):
+            run.told.remove(user)
         VaktDecision.objects.filter(user=user).update(message="")
         if address:
             Invite.objects.filter(email__iexact=address).delete()

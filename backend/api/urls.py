@@ -18,9 +18,11 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, signup_overview, signup_decide, signup_note, request_password_setup, set_password)
+                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_drive_stop, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, signup_overview, signup_decide, signup_note, request_password_setup, set_password)
 
 from .work_views import WorkPackageViewSet, WorkTaskViewSet
+
+from .drive_views import DriveRunViewSet, DriveStopViewSet
 
 router = routers.DefaultRouter()
 router.register(r'users', UserViewSet)
@@ -50,6 +52,8 @@ router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'work-packages', WorkPackageViewSet, basename='work-package')
 router.register(r'work-tasks', WorkTaskViewSet, basename='work-task')
+router.register(r'drive-runs', DriveRunViewSet, basename='drive-run')
+router.register(r'drive-stops', DriveStopViewSet, basename='drive-stop')
 router.register(r'guest-counts', GuestCountViewSet, basename='guest-count')
 
 urlpatterns = [
@@ -78,6 +82,7 @@ urlpatterns = [
     path('my-hotel-request/', my_hotel_request, name='my-hotel-request'),
     path('plan/hotel-request/', my_plan_hotel_request, name='my-plan-hotel-request'),
     path('plan/feedback/', my_plan_feedback, name='my-plan-feedback'),
+    path('plan/drive-stop/', my_plan_drive_stop, name='my-plan-drive-stop'),
 
     # Public: admin/staff invite accept flow
     path('invites/accept/', accept_invite, name='accept-invite'),

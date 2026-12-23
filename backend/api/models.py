@@ -2061,3 +2061,57 @@ class SignupNote(models.Model):
     class Meta:
         unique_together = ("event", "user")
 
+
+
+class DriveRun(models.Model):
+    """A kjøreliste: one trip (or one day's deliveries to us), who drives it and its stops. Its own thing, not an
+    arbeidspakke: a driver need not be on any vakt. The people on it see it once it has been sent to them."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="drive_runs")
+    date = models.DateField()
+    title = models.CharField(max_length=150)
+    vehicle = models.CharField(max_length=100, blank=True)
+    note = models.TextField(blank=True, max_length=1000)
+    driver = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="drive_runs_driven"
+    )
+    helpers = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="drive_runs_helped")
+    # Who has been told they are on it, so that someone taken off can be told too.
+    told = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+")
+    sent_at = models.DateTimeField(null=True, blank=True)
+    changed_at = models.DateTimeField(null=True, blank=True, help_text="Last change to what the people on it see.")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date", "title", "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.date} {self.title}"
+
+
+class DriveStop(models.Model):
+    """One stop on a kjøreliste: something to fetch, something that is delivered to us, or another errand."""
+
+    KIND_PICKUP, KIND_DELIVERY, KIND_OTHER = "pickup", "delivery", "other"
+    KIND_CHOICES = ((KIND_PICKUP, "Hente"), (KIND_DELIVERY, "Ta imot"), (KIND_OTHER, "Annet"))
+
+    run = models.ForeignKey(DriveRun, on_delete=models.CASCADE, related_name="stops")
+    kind = models.CharField(max_length=8, choices=KIND_CHOICES, default=KIND_PICKUP)
+    time_from = models.TimeField(null=True, blank=True)
+    time_to = models.TimeField(null=True, blank=True)
+    place = models.CharField(max_length=150)
+    address = models.CharField(max_length=200, blank=True)
+    contact = models.CharField(max_length=150, blank=True, help_text="Who to ask for there, and their number.")
+    load = models.CharField(max_length=300, blank=True, help_text="What, and how much.")
+    needs_cold = models.BooleanField(default=False)
+    # The gifts this stop was generated from: they are not offered again.
+    lines = models.ManyToManyField(PlanLine, blank=True, related_name="drive_stops")
+    done_at = models.DateTimeField(null=True, blank=True)
+    done_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = [models.F("time_from").asc(nulls_last=True), "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} {self.place}"
