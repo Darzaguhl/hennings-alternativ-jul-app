@@ -28,6 +28,7 @@ from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import hotel as hotel_rooms
 from . import signup_log
+from . import drives
 from .choices import choice_numbers
 from . import ready as ready_module
 from . import work as work_module
@@ -48,6 +49,7 @@ from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_access_removed_email, send_invite_email, send_password_setup_email
 from .models import (
+    DriveStop,
     HotelRequest,
     AbsenceExcuse,
     Assignment,
@@ -295,6 +297,7 @@ def my_plan(request):
             "first_name": link.user.first_name,
             "placements": _with_work(link.event, publishing.told(link.event, link.user)),
             "hotel": hotel_rooms.mine(link.user),
+            "drives": drives.mine(link.event, link.user),
         }
     )
     reply["Cache-Control"] = "no-store"
@@ -316,6 +319,24 @@ def my_plan_feedback(request):
     if problem:
         return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
     return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([PlanLinkRateThrottle])
+def my_plan_drive_stop(request):
+    """POST {stop, done} from «Min plan»: tick off a stop on a kjøreliste you are on."""
+    link = _plan_link(request)
+    if link is None:
+        return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
+    stop_id = str(request.data.get("stop", ""))
+    runs = drives.visible_to(link.user).filter(event=link.event)
+    stop = DriveStop.objects.filter(pk=stop_id, run__in=runs).first() if stop_id.isdigit() else None
+    if stop is None:
+        return Response({"detail": "Fant ikke stoppet på en kjøreliste du står på."}, status=status.HTTP_404_NOT_FOUND)
+    drives.tick(stop, link.user, bool(request.data.get("done")))
+    return Response(drives.stop_view(stop))
 
 
 def _hotel_request(request, user, event):
