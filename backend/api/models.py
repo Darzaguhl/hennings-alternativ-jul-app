@@ -1122,6 +1122,10 @@ class Assignment(models.Model):
         self.event = self.shift.event
         self.date = self.shift.date
         super().save(*args, **kwargs)
+        # Placing someone is saying yes to them.
+        VaktDecision.objects.filter(user=self.user_id, shift=self.shift_id, status=VaktDecision.WAITING).update(
+            status=VaktDecision.APPROVED, decided_by=self.confirmed_by_id, decided_at=timezone.now()
+        )
 
     def __str__(self) -> str:
         return f"{self.user} assigned to {self.oppgave_slot}"
@@ -1998,12 +2002,21 @@ class SignupLog(models.Model):
     """One signup or withdrawal, kept after the signup itself is gone: the history of what a person asked for and
     where it came from (api/signup_log.py)."""
 
-    SOURCE_CHOICES = (("web", "Nettsiden"), ("app", "Appen"), ("email", "E-post"), ("import", "Import"), ("unknown", "Ukjent"))
+    SOURCE_CHOICES = (
+        ("web", "Nettsiden"), ("app", "Appen"), ("email", "E-post"), ("import", "Import"), ("admin", "Arrangøren"),
+        ("unknown", "Ukjent"),
+    )
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="signup_log")
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="signup_log")
     shift = models.ForeignKey(Shift, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-    action = models.CharField(max_length=8, choices=(("signup", "Meldte på"), ("withdraw", "Meldte av")))
+    action = models.CharField(
+        max_length=8,
+        choices=(
+            ("signup", "Meldte på"), ("withdraw", "Meldte av"), ("approve", "Godkjent"), ("deny", "Avslått"),
+            ("cancel", "Kansellert"),
+        ),
+    )
     source = models.CharField(max_length=7, choices=SOURCE_CHOICES, default="unknown")
     label = models.CharField(max_length=250, help_text="The vakt and oppgave as they were called then.")
     created_at = models.DateTimeField(default=timezone.now)
@@ -2011,4 +2024,40 @@ class SignupLog(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["event", "user"])]
+
+
+class VaktDecision(models.Model):
+    """The planners' answer to one person's signup for one vakt (api/decisions.py). No row means approved."""
+
+    WAITING, APPROVED, DENIED, CANCELLED = "waiting", "approved", "denied", "cancelled"
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="vakt_decisions")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="vakt_decisions")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="decisions")
+    status = models.CharField(
+        max_length=9,
+        choices=((WAITING, "Venter"), (APPROVED, "Godkjent"), (DENIED, "Avslått"), (CANCELLED, "Kansellert")),
+        default=WAITING,
+    )
+    wishes = models.JSONField(default=list, blank=True, help_text="Oppgave slots wished for when it was denied or cancelled.")
+    message = models.TextField(blank=True, help_text="Sent to the volunteer with the answer.")
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = ("user", "shift")
+        indexes = [models.Index(fields=["event", "status"])]
+
+
+class SignupNote(models.Model):
+    """The planners' own comment on a person's signup for an arrangement. Never shown to the person."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="signup_notes")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="signup_notes")
+    comment = models.TextField()
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("event", "user")
 

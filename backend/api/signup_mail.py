@@ -18,9 +18,9 @@ from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
 
-from . import notices, signup_log
+from . import decisions, notices, signup_log
 from .ai import AIError, run_task
-from .models import Assignment, DonorMessage, EventCheckIn, OppgaveSlot, ShiftSignup, User
+from .models import Assignment, DonorMessage, EventCheckIn, OppgaveSlot, ShiftSignup, User, VaktDecision
 
 log = logging.getLogger(__name__)
 
@@ -150,6 +150,7 @@ def _withdraw(volunteer, slot_id):
     if not deleted:
         raise SignupRefused(f"Er ikke lenger påmeldt: {slot_label(slot)}.")
     signup_log.record(volunteer, slot, "withdraw", "email")
+    decisions.withdrawn(volunteer, slot)
     _forget_placement(volunteer, slot.shift)
     return slot
 
@@ -172,6 +173,7 @@ def _signup(volunteer, slot_id):
         raise SignupRefused(f"{label}: {refusal}")
     ShiftSignup.objects.create(oppgave_slot=slot, user=volunteer)
     signup_log.record(volunteer, slot, "signup", "email")
+    decisions.received(volunteer, slot)
     return slot
 
 
@@ -181,7 +183,9 @@ def _run(volunteer, actions, reverse=False):
     for item in (reversed(actions) if reverse else actions):
         adds = (item["action"] == "signup") != reverse
         slot = _signup(volunteer, item["slot_id"]) if adds else _withdraw(volunteer, item["slot_id"])
-        lines.append(f"{'Du er meldt på' if adds else 'Du er meldt av'}: {slot_label(slot)}")
+        waiting = adds and VaktDecision.objects.filter(user=volunteer, shift=slot.shift_id, status=VaktDecision.WAITING).exists()
+        said = "Vi har mottatt påmeldingen din (venter på godkjenning)" if waiting else "Du er meldt på" if adds else "Du er meldt av"
+        lines.append(f"{said}: {slot_label(slot)}")
     return lines
 
 

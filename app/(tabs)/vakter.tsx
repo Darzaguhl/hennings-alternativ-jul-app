@@ -159,6 +159,7 @@ export default function VakterScreen() {
                             label={`${s.choice ? `${s.choice}. ` : ""}${s.skill_name}${assignedSlots.has(s.slot) ? " · tildelt" : ""}`}
                           />
                         ))}
+                        {own[0]?.approval === "waiting" && <Badge tone="warning" label="Venter på godkjenning" />}
                         {shift.is_critical && <Badge tone="warning" label="Krever erfaring" />}
                       </View>
                     )}

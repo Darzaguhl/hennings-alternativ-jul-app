@@ -30,6 +30,7 @@ from collections import defaultdict
 from django.db.models import Q
 from django.utils import timezone
 
+from .decisions import approved_only
 from .models import AbsenceExcuse, Assignment, Commendation, EventCheckIn, Rating, Shift, ShiftSignup, StandingOverride
 
 NO_SHOW_THRESHOLD = 0.25
@@ -97,8 +98,8 @@ def attendance_records(event_ids, today=None, now=None):
         )
 
     fields = ("event_id", "user_id", "date", "shift_id", "shift__title")
-    for event_id, user_id, date, shift_id, title, skill in ShiftSignup.objects.filter(
-        event_id__in=event_ids
+    for event_id, user_id, date, shift_id, title, skill in approved_only(
+        ShiftSignup.objects.filter(event_id__in=event_ids)
     ).values_list(*fields, "oppgave_slot__skill__name"):
         entry(event_id, date, shift_id, user_id, title)["oppgaver"].add(skill)
     for event_id, user_id, date, shift_id, title, skill in Assignment.objects.filter(

@@ -8,10 +8,11 @@ from collections import Counter
 
 from django.db.models import Exists, OuterRef, Q
 
+from .decisions import approved_only
 from .choices import in_priority_order
 from .names import short_names_for_event
 from .inarow import around
-from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
+from .models import VaktDecision, Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
 from .publishing import unpublished_by_shift
 from .staffing import NO_NEEDS, RANK, needs, standing_by_shift, status, table
 
@@ -53,7 +54,7 @@ def board(shift, viewer, *, runs_the_door):
             },
         )
 
-    signups = ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill")
+    signups = approved_only(ShiftSignup.objects.filter(shift=shift)).select_related("user", "oppgave_slot__skill")
     for signup in in_priority_order(signups):  # so the wishes read first choice first
         row = person(signup.user)
         skill = signup.oppgave_slot.skill
@@ -108,6 +109,7 @@ def board(shift, viewer, *, runs_the_door):
 
     slot_needs = {s.pk: needs(s, standards, shift) for s in specific}
     return {
+        "waiting": VaktDecision.objects.filter(shift=shift, status=VaktDecision.WAITING).count(),
         "shift": {
             "id": shift.pk,
             "title": shift.title,
@@ -205,7 +207,7 @@ def suggest(shift):
             user.pk, {"user": user, "signed": {}, "flexible": False, "wishes": {s.pk for s in user.skills.all()}}
         )
 
-    signups = ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill")
+    signups = approved_only(ShiftSignup.objects.filter(shift=shift)).select_related("user", "oppgave_slot__skill")
     for signup in in_priority_order(signups):
         row = person(signup.user)
         if signup.oppgave_slot.skill.is_flexible:
@@ -217,7 +219,10 @@ def suggest(shift):
         row = person(checkin.user)
         if not row["signed"]:
             row["flexible"] = True
-    unplaced = {uid: row for uid, row in people.items() if uid not in already}
+    waiting = set(
+        VaktDecision.objects.filter(shift=shift, status=VaktDecision.WAITING).values_list("user_id", flat=True)
+    )
+    unplaced = {uid: row for uid, row in people.items() if uid not in already and uid not in waiting}
 
     skill_of = {s.pk: s.skill_id for s in slots}
     wish_slots = {

@@ -38,16 +38,16 @@ def _send(messages):
         close_old_connections()
 
 
-def _tell(event, users, lines, push_body):
+def _tell(event, users, lines, push_body, *, title="Endring i planen din", kind="changed"):
     """The same news to each of these people. Returns how many were told. An øvelse tells nobody."""
     if event.is_rehearsal or not users:
         return 0
     messages = [
-        {"to": u.email, "first_name": u.first_name, "lines": lines, "kinds": {"changed"}, "link": plan_link.issue(event, u)}
+        {"to": u.email, "first_name": u.first_name, "lines": lines, "kinds": {kind}, "link": plan_link.issue(event, u)}
         for u in users
         if u.email
     ]
-    push.notify(users, "Endring i planen din", push_body, {"type": "placement"})
+    push.notify(users, title, push_body, {"type": "placement"})
     transaction.on_commit(lambda: threading.Thread(target=_send, args=(messages,), daemon=True).start())
     return len(users)
 

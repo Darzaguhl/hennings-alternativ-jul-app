@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
+from .decisions import approved_only
 from .inarow import around
 from .help import suggestions
 from .models import Assignment, EventCheckIn, HelpRequest, ShiftSignup, User
@@ -55,7 +56,7 @@ def live(shift, viewer, *, runs_the_door):
     for assignment in Assignment.objects.filter(shift=shift).select_related("user"):
         by_slot[assignment.oppgave_slot_id].append(assignment)
         placed.add(assignment.user_id)
-    expected = set(ShiftSignup.objects.filter(shift=shift).values_list("user_id", flat=True)) | placed
+    expected = set(approved_only(ShiftSignup.objects.filter(shift=shift)).values_list("user_id", flat=True)) | placed
 
     def label(user):
         return _name(user) or (user.email if runs_the_door else "Uten navn")
