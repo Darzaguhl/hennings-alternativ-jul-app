@@ -45,6 +45,7 @@ from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_access_removed_email, send_invite_email, send_password_setup_email
 from .models import (
+    HotelRequest,
     AbsenceExcuse,
     Assignment,
     Commendation,
@@ -311,6 +312,35 @@ def my_plan_feedback(request):
     if problem:
         return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
     return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
+
+
+def _hotel_request(request, user, event):
+    """The person's «Trenger du hotell?»: GET what can be asked and what is, PUT {nights, note}, DELETE to withdraw."""
+    if request.method == "PUT":
+        problem = hotel_rooms.save_request(user, event, request.data.get("nights"), request.data.get("note"))
+        if problem:
+            return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
+    elif request.method == "DELETE" and event is not None:
+        HotelRequest.objects.filter(user=user, event=event).delete()
+    return Response(hotel_rooms.request_state(user, event))
+
+
+@api_view(["GET", "PUT", "DELETE"])
+@permission_classes([permissions.IsAuthenticated])
+def my_hotel_request(request):
+    return _hotel_request(request, request.user, hotel_rooms.active_event())
+
+
+@api_view(["GET", "PUT", "DELETE"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([PlanLinkRateThrottle])
+def my_plan_hotel_request(request):
+    """The same from «Min plan», for someone without the app."""
+    link = _plan_link(request)
+    if link is None:
+        return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
+    return _hotel_request(request, link.user, link.event)
 
 
 @api_view(["GET"])

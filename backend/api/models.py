@@ -1947,6 +1947,7 @@ class HotelBooking(models.Model):
     price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text="NOK, for the whole stay.")
     sponsor = models.ForeignKey(Donor, on_delete=models.SET_NULL, null=True, blank=True, related_name="hotel_bookings")
     notes = models.CharField(max_length=500, blank=True)
+    told_at = models.DateTimeField(null=True, blank=True, help_text="When the artist was last e-mailed about it.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1973,4 +1974,22 @@ class ArtistLookup(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+
+
+class HotelRequest(models.Model):
+    """A volunteer or leader asking for a room for some nights of one Christmas. It is answered by booking one
+    (api/hotel.py works that out from the bookings) or by saying no."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="hotel_requests")
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="hotel_requests")
+    check_in = models.DateField()
+    check_out = models.DateField()
+    note = models.CharField(max_length=300, blank=True)
+    declined_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        constraints = [models.UniqueConstraint(fields=["user", "event"], name="one_hotel_request_per_person")]
 

@@ -2,12 +2,14 @@
 import datetime
 from unittest import mock
 
-from django.test import TestCase
+from django.core.cache import cache
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from . import erasure, plan_link
-from .models import Donor, HotelBooking, Membership, User
+from .models import Artist, ArtistContact, Donor, HotelBooking, HotelRequest, Membership, Shift, ShiftSignup, User
+from .tests import make_slot
 from .tests import make_event
 
 
@@ -115,3 +117,118 @@ class OwnViewTests(Base):
         erasure.erase_user(self.kari)
         booking = HotelBooking.objects.get()
         self.assertEqual((booking.guest, booking.guest_name, booking.notes), (None, "Slettet bruker", ""))
+
+
+class ArtistMailTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.trio = Artist.objects.create(name="Trio")
+        ArtistContact.objects.create(artist=self.trio, name="Bass", email="bass@example.test")
+        ArtistContact.objects.create(artist=self.trio, name="Ada", email="ada@example.test", is_primary=True)
+
+    def book(self, **extra):
+        return self.body(guest=None, guest_name="Trio", guest_type="artist", artist=self.trio.id, **extra)
+
+    def send(self, method, url, data=None, went=True):
+        with mock.patch("api.hotel.send_hotel_email", return_value=went) as mail, mock.patch("api.hotel.close_old_connections"), \
+                mock.patch("api.hotel.threading.Thread") as thread:
+            thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+            with self.captureOnCommitCallbacks(execute=True):
+                reply = getattr(self.client, method)(url, data, format="json")
+        return reply, [(c.args[0], c.args[3]) for c in mail.call_args_list]
+
+    def test_the_acts_main_contact_is_mailed_when_confirmed_changed_and_withdrawn(self):
+        reply, mails = self.send("post", "/api/hotel-bookings/", self.book(status="forespurt"))
+        self.assertEqual((mails, reply.data["artist_email"]), ([], "ada@example.test"))
+        url = f"/api/hotel-bookings/{reply.data['id']}/"
+        _, mails = self.send("patch", url, {"status": "bekreftet"})
+        self.assertEqual(mails[0][0], "ada@example.test")
+        self.assertIn("Vi har bestilt hotellrom til Trio: Testhotell", mails[0][1])
+        self.assertNotIn("900", mails[0][1])
+        self.assertIsNotNone(HotelBooking.objects.get().told_at)
+        _, mails = self.send("patch", url, {"rooms": 3})
+        self.assertIn("er endret", mails[0][1])
+        _, mails = self.send("patch", url, {"status": "avbestilt"})
+        self.assertIn("ikke lenger bekreftet", mails[0][1])
+
+    def test_a_mail_that_did_not_go_is_not_marked_as_sent_and_can_be_sent_again(self):
+        reply, _ = self.send("post", "/api/hotel-bookings/", self.book(), went=False)
+        self.assertIsNone(HotelBooking.objects.get().told_at)
+        url = f"/api/hotel-bookings/{reply.data['id']}/send/"
+        self.assertEqual(self.send("post", url, went=False)[0].status_code, 502)
+        reply, mails = self.send("post", url)
+        self.assertEqual((reply.status_code, bool(reply.data["told_at"]), len(mails)), (200, True, 1))
+
+    def test_without_a_key_nothing_counts_as_sent(self):
+        from .email import send_hotel_email
+
+        with override_settings(RESEND_API_KEY=""):
+            self.assertFalse(send_hotel_email("ada@example.no", "Ada", "s", "l"))
+
+
+class AskingTests(Base):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+        today = timezone.localdate()
+        self.shifts = [
+            Shift.objects.create(event=self.event, title=f"Vakt {n}", date=today + datetime.timedelta(days=n), start_time=datetime.time(10),
+                                 end_time=datetime.time(14), created_by=self.owner)
+            for n in (3, 5)
+        ]
+        ShiftSignup.objects.create(oppgave_slot=make_slot(self.shifts[0]), user=self.kari)
+        self.nights = [(today + datetime.timedelta(days=n)).isoformat() for n in (2, 3, 4, 5)]
+        self.kari_client = self.as_person(self.kari)
+
+    def ask(self, nights, client=None, url="/api/my-hotel-request/", **extra):
+        return (client or self.kari_client).put(url, {"nights": nights, **extra}, format="json")
+
+    def test_someone_taking_part_chooses_nights_from_the_events_own(self):
+        state = self.kari_client.get("/api/my-hotel-request/").data
+        self.assertEqual((state["can_ask"], state["nights"], state["request"]), (True, self.nights, None))
+        reply = self.ask(self.nights[1:3], note=" Kommer fra Bergen ")
+        self.assertEqual((reply.data["request"]["status"], reply.data["request"]["note"]), ("waiting", "Kommer fra Bergen"))
+        asked = HotelRequest.objects.get()
+        self.assertEqual((asked.check_in.isoformat(), (asked.check_out - asked.check_in).days), (self.nights[1], 2))
+        self.ask(self.nights[:1])
+        self.assertEqual(HotelRequest.objects.count(), 1)
+        self.assertIsNone(self.kari_client.delete("/api/my-hotel-request/").data["request"])
+
+    def test_nonsense_and_gaps_are_refused(self):
+        for bad in ([], ["2000-01-01"], ["x"], [self.nights[0], self.nights[2]], None):
+            self.assertEqual(self.ask(bad).status_code, 400, bad)
+        self.assertEqual(HotelRequest.objects.count(), 0)
+
+    def test_someone_not_taking_part_cannot_ask(self):
+        stranger = self.as_person(self.ola)
+        self.assertFalse(stranger.get("/api/my-hotel-request/").data["can_ask"])
+        self.assertEqual(self.ask(self.nights[:1], client=stranger).status_code, 400)
+        self.assertTrue(self.as_person(self.leder).get("/api/my-hotel-request/").data["can_ask"])
+
+    def test_the_same_from_min_plan_with_the_persons_link(self):
+        token = plan_link.issue(self.event, self.kari).split("#")[-1].split("=")[-1]
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"PlanLink {token}")
+        self.assertEqual(self.ask(self.nights[:2], client=client, url="/api/plan/hotel-request/").data["request"]["status"], "waiting")
+        self.assertEqual(HotelRequest.objects.get().user, self.kari)
+        self.assertEqual(APIClient().get("/api/plan/hotel-request/").status_code, 401)
+
+    def test_planners_see_who_asked_booking_answers_it_and_so_does_a_no(self):
+        self.ask(self.nights[1:3])
+        (row,) = self.client.get("/api/hotel-requests/").data
+        self.assertEqual((row["name"], row["status"]), ("Kari Test", "waiting"))
+        made, _ = self.change("post", "/api/hotel-bookings/", self.body(check_in=row["check_in"], check_out=row["check_out"], status="forespurt"))
+        self.assertEqual(self.client.get("/api/hotel-requests/").data[0]["status"], "pending")  # not «you have a room» yet
+        self.change("patch", f"/api/hotel-bookings/{made.data['id']}/", {"status": "bekreftet"})
+        self.assertEqual(self.client.get("/api/hotel-requests/").data[0]["status"], "booked")
+        HotelBooking.objects.all().delete()
+        reply, told = self.change("post", f"/api/hotel-requests/{row['id']}/decline/")
+        self.assertEqual(reply.data["status"], "declined")
+        self.assertIn("ikke tilby hotellrom", told[0][1])
+        self.assertEqual(self.as_person(self.leder).get("/api/hotel-requests/").status_code, 403)
+
+    def test_erasing_the_person_removes_what_they_asked(self):
+        self.ask(self.nights[:1])
+        erasure.erase_user(self.kari)
+        self.assertEqual(HotelRequest.objects.count(), 0)
+
