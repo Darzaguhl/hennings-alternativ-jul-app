@@ -183,3 +183,9 @@ class ArtistFormEmailRateThrottle(EmailRateThrottle):
 
     scope = "artist_form_email"
 
+
+class ArtistLookupRateThrottle(UserRateThrottle):
+    """Each lookup costs web searches and a fair amount of AI reading."""
+
+    scope = "artist_lookup"
+
