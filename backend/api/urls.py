@@ -2,7 +2,9 @@ from django.urls import include, path
 from rest_framework import routers
 from rest_framework_simplejwt.views import TokenRefreshView
 
-from .artist_views import ArtistViewSet, artist_application
+from .artist_views import (
+    ArtistApplicationViewSet, ArtistContactViewSet, ArtistNoteViewSet, ArtistViewSet, artist_application,
+)
 from .donor_intake_views import donor_inbox_ingest, donor_offer
 from .crm_views import (
     DonorContactViewSet, DonorMessageViewSet, DonorNoteViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
@@ -37,6 +39,9 @@ router.register(r'donor-contacts', DonorContactViewSet, basename='donor-contact'
 router.register(r'donor-messages', DonorMessageViewSet, basename='donor-message')
 router.register(r'donor-notes', DonorNoteViewSet, basename='donor-note')
 router.register(r'artists', ArtistViewSet, basename='artist')
+router.register(r'artist-applications', ArtistApplicationViewSet, basename='artist-application-record')
+router.register(r'artist-contacts', ArtistContactViewSet, basename='artist-contact')
+router.register(r'artist-notes', ArtistNoteViewSet, basename='artist-note')
 router.register(r'food-items', FoodItemViewSet, basename='food-item')
 router.register(r'plan-lines', PlanLineViewSet, basename='plan-line')
 router.register(r'work-packages', WorkPackageViewSet, basename='work-package')

@@ -11,7 +11,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from .ai import AIError, run_task
-from .models import ArtistApplication, Donor, DonorContact, DonorMessage, Event, PlanLine
+from .models import Artist, ArtistApplication, ArtistContact, Donor, DonorContact, DonorMessage, Event, PlanLine, current_year
 
 log = logging.getLogger(__name__)
 
@@ -98,33 +98,63 @@ def links_in(text) -> str:
 
 
 def artist_by_address(source, from_email):
-    """The newest artist application from this address, for mail that follows one up. Not for someone who is also a
-    donor contact (the AI decides by what they say) and not for the gift form."""
-    address = (from_email or "").strip()
+    """The act a mail is from, going by its contacts' addresses (else a domain only one act uses), so it is filed on
+    that profile with or without AI. Not for someone who is also a donor contact (the AI decides by what they say) and
+    not for the gift form."""
+    address = (from_email or "").strip().lower()
     if not address or source == DonorMessage.SOURCE_FORM or DonorContact.objects.filter(email__iexact=address).exists():
         return None
-    return ArtistApplication.objects.filter(email__iexact=address).order_by("-created_at", "-id").first()
+    contact = ArtistContact.objects.filter(email__iexact=address).select_related("artist").order_by("-artist__created_at", "-id").first()
+    if contact:
+        return contact.artist
+    domain = address.rsplit("@", 1)[-1]
+    if not domain or domain in FREE_MAIL or DonorContact.objects.filter(email__iendswith="@" + domain).exists():
+        return None
+    found = {c.artist_id: c.artist for c in ArtistContact.objects.filter(email__iendswith="@" + domain).select_related("artist")}
+    return next(iter(found.values())) if len(found) == 1 else None
 
 
-def to_artists(message):
-    """Move a mail to the artists: onto the sender's application, or a new one made from what the mail says."""
-    application = message.artist
-    if application is None and message.from_email:
-        application = ArtistApplication.objects.filter(email__iexact=message.from_email).order_by("-created_at", "-id").first()
-    if application is None:
-        application = ArtistApplication.objects.create(
-            source=ArtistApplication.SOURCE_MAIL,
+def apply_this_year(artist, message):
+    """Make sure the act has an application for this Christmas, started from the mail that asks."""
+    year = current_year()
+    if artist.applications.filter(year=year).exists():
+        return
+    ArtistApplication.objects.create(
+        artist=artist, year=year, source=ArtistApplication.SOURCE_MAIL, name=artist.name, contact_name=message.from_name,
+        email=message.from_email, phone=message.phone, genre=artist.genre,
+        description=clean_body(message.body)[:3000], links=links_in(message.body),
+    )
+
+
+def to_artists(message, wants_to_play=True):
+    """File a mail on an act: the one it is from, or a new profile made from what the mail says. When the mail is about
+    playing (`wants_to_play`), the act gets an application for this Christmas if it has none."""
+    artist = message.artist
+    if artist is None and message.from_email:
+        artist = artist_by_address(DonorMessage.SOURCE_PASTED, message.from_email)
+    if artist is None:
+        artist = Artist.objects.create(
             name=(message.from_name or message.organisation or message.from_email or "Ukjent artist")[:150],
-            contact_name=message.from_name,
-            email=message.from_email,
-            phone=message.phone,
-            description=clean_body(message.body)[:3000],
             links=links_in(message.body),
         )
-    message.topic, message.artist = DonorMessage.TOPIC_ARTIST, application
+        if message.from_email or message.phone:
+            ArtistContact.objects.create(artist=artist, name=message.from_name, email=message.from_email, phone=message.phone, is_primary=True)
+    if wants_to_play:
+        apply_this_year(artist, message)
+    message.topic, message.artist = DonorMessage.TOPIC_ARTIST, artist
     message.donor, message.volunteer, message.signup_plan = None, None, {}
     message.save(update_fields=["topic", "artist", "donor", "volunteer", "signup_plan"])
-    return application
+    return artist
+
+
+def pull_in_mail(contact) -> int:
+    """File earlier mail from a contact's address on the act: mail that came before we knew who it was. Only mail that
+    belongs to nobody yet (no donor, not a volunteer's)."""
+    if not contact.email or DonorContact.objects.filter(email__iexact=contact.email).exists():
+        return 0
+    return DonorMessage.objects.filter(
+        from_email__iexact=contact.email, topic=DonorMessage.TOPIC_DONOR, donor__isnull=True, direction=DonorMessage.DIR_IN
+    ).update(topic=DonorMessage.TOPIC_ARTIST, artist=contact.artist)
 
 
 def history(donor) -> str:
@@ -231,7 +261,7 @@ def sort(message_id):
             return
         if data["category"] == artist_category or message.artist_id or artist_by_address(message.source, message.from_email):
             message.save()
-            to_artists(message)
+            to_artists(message, wants_to_play=data["category"] == artist_category)
             return
         # Not about a signup (any more): it belongs with the donors.
         message.topic, message.volunteer, message.signup_plan = DonorMessage.TOPIC_DONOR, None, {}
