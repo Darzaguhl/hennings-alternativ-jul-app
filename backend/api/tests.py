@@ -5186,15 +5186,15 @@ class SignupRuleBase(TestCase):
 
 
 class OppgaveLimitRuleTests(SignupRuleBase):
-    def test_two_oppgaver_per_vakt_by_default(self):
-        self.assertEqual(self.sign_up(self.slot(1, "Buffet")).status_code, 201)
-        self.assertEqual(self.sign_up(self.slot(1, "Kjøkken")).status_code, 201)
+    def test_three_oppgaver_per_vakt_by_default(self):
+        for name in ("Buffet", "Kjøkken", "Toaletter"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
-        third = self.sign_up(self.slot(1, "Toaletter"))
+        fourth = self.sign_up(self.slot(1, "Garderobe"))
 
-        self.assertEqual(third.status_code, 400)
-        self.assertIn("høyst 2 oppgaver per vakt", third.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 2)
+        self.assertEqual(fourth.status_code, 400)
+        self.assertIn("høyst 3 oppgaver per vakt", fourth.data["detail"])
+        self.assertEqual(ShiftSignup.objects.count(), 3)
 
     def test_each_vakt_has_its_own_limit(self):
         for vakt, names in ((1, ("A", "B")), (3, ("C", "D")), (5, ("E", "F"))):
@@ -5430,7 +5430,7 @@ class ConfigurableVaktRuleTests(SignupRuleBase):
         self.assertEqual(
             (data["max_oppgaver_per_vakt"], data["max_consecutive_shifts"], data["x1_min_shifts"],
              data["x1_min_core_shifts"], data["x1_core_first"], data["x1_core_last"]),
-            (2, 2, 3, 2, 5, 10),
+            (3, 2, 3, 2, 5, 10),
         )
         self.assertEqual([slot["is_flexible"] for slot in data["oppgave_slots"]], [True])
 
