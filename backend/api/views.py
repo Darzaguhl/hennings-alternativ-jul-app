@@ -26,6 +26,7 @@ from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import hotel as hotel_rooms
+from .choices import choice_numbers
 from . import ready as ready_module
 from . import work as work_module
 from . import todo as todo_module
@@ -568,11 +569,12 @@ def _rank_candidates(signups):
     """Order a user's candidate ShiftSignups for a day, best suggestion first.
 
     Critical shifts with a confirmed "yes" on relevant experience sort ahead
-    of ones with an unconfirmed/"no" answer. Ties break on which oppgave
-    slot is most understaffed relative to its own capacity, since that's
-    the one most worth filling. This is intentionally a simple, explainable
-    v1 — the admin always has final say via EventViewSet.assign.
+    of ones with an unconfirmed/"no" answer. Then an oppgave with room before
+    a full one, the person's own priority (first choice first, «hva som helst»
+    last), and at last whichever is most understaffed. The admin always has
+    final say via EventViewSet.assign.
     """
+    numbers = choice_numbers(signups)
 
     def sort_key(signup):
         shift = signup.shift
@@ -592,7 +594,7 @@ def _rank_candidates(signups):
         else:
             urgency = float("inf")
 
-        return (experience_score, urgency)
+        return (experience_score, urgency <= 0, numbers.get(signup.pk, len(signups) + 1), urgency)
 
     return sorted(signups, key=sort_key)
 
@@ -1281,6 +1283,11 @@ class EventViewSet(viewsets.ModelViewSet):
             or Assignment.objects.filter(user=request.user, shift=current).exists()
         ):
             current = None
+        chosen = sorted(
+            mine(ShiftSignup),
+            key=lambda s: (s.date, s.oppgave_slot.shift.start_time, s.oppgave_slot.skill.is_flexible, s.created_at, s.pk),
+        )
+        numbers = choice_numbers(chosen)
         arrivals = EventCheckIn.objects.filter(event=event, user=request.user)
         arrival = arrivals.filter(shift=current).first() if current else arrivals.filter(date=today).first()
         return Response(
@@ -1289,7 +1296,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 "volunteer_info": event.volunteer_info,
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
-                "signups": [entry(s) for s in mine(ShiftSignup)],
+                "signups": [{**entry(s), "choice": numbers.get(s.pk)} for s in chosen],
                 "assignments": [
                     # Checked in is the same as at the station, unless the event asks for more.
                     # Who leads it is told only to someone who has checked in for the vakt: this
@@ -2013,7 +2020,9 @@ class EventViewSet(viewsets.ModelViewSet):
             ):
                 continue
             suggestion = ranked[0].oppgave_slot if ranked else None
-            if suggestion is not None and suggestion.skill.is_flexible:
+            if suggestion is not None and (
+                suggestion.skill.is_flexible or (flexible_shift_ids and not _has_room(suggestion))
+            ):
                 suggestion = next((slot for slot in open_slots if _has_room(slot)), suggestion)
             # Someone waiting to be placed is shown in full to whoever can place them.
             context = {"request": request, "reveal": {arrival.user_id}}
@@ -2294,22 +2303,16 @@ def _number_word(n):
 
 
 def _oppgave_choice_refusal(user, slot):
-    """Why this user may not add this oppgave on this vakt, or None. Two rules,
-    both per vakt: the choice is either specific oppgaver or "hva som helst",
-    never both; and at most Event.max_oppgaver_per_vakt specific oppgaver.
-    Nothing already signed up is removed to make room -- the volunteer is told
-    why instead."""
+    """Why this user may not add this oppgave on this vakt, or None: at most Event.max_oppgaver_per_vakt specific
+    oppgaver on one vakt. «Hva som helst» comes on top, as a fallback after the choices (see choices.py). Nothing
+    already signed up is removed to make room -- the volunteer is told why instead."""
 
     shift = slot.shift
-    chosen = list(ShiftSignup.objects.filter(user=user, oppgave_slot__shift=shift).select_related("oppgave_slot__skill"))
     if slot.skill.is_flexible:
-        if any(not s.oppgave_slot.skill.is_flexible for s in chosen):
-            return "«Hva som helst» kan ikke kombineres med bestemte oppgaver, og du er allerede påmeldt en på denne vakten."
         return None
-    if any(s.oppgave_slot.skill.is_flexible for s in chosen):
-        return "Du har meldt deg til «hva som helst» på denne vakten, og kan ikke velge bestemte oppgaver i tillegg."
+    chosen = ShiftSignup.objects.filter(user=user, oppgave_slot__shift=shift, oppgave_slot__skill__is_flexible=False).count()
     limit = shift.event.max_oppgaver_per_vakt
-    if limit and len(chosen) >= limit:
+    if limit and chosen >= limit:
         return f"Du kan velge høyst {limit} {'oppgave' if limit == 1 else 'oppgaver'} per vakt."
     return None
 

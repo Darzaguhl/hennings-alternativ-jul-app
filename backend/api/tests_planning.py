@@ -246,9 +246,20 @@ class SuggestTests(PlanningBase):
             start_time=datetime.time(8), end_time=datetime.time(9), created_by=self.admin,
         )
         Assignment.objects.create(oppgave_slot=make_slot(shift, skill_name="Kjøkken"), user=self.ola, confirmed_by=self.admin)
+        ShiftSignup.objects.filter(user=self.ola).delete()
         ShiftSignup.objects.create(oppgave_slot=self.kitchen, user=self.ola)
-        # Kari and Ola both signed up for the kitchen, with room for one: Ola has done it.
+        # Kari and Ola both have the kitchen as first choice, with room for one: Ola has done it.
         self.assertEqual(self.mapping(self.suggestion().data)["Ola"], "Kjøkken")
+
+    def test_a_first_choice_counts_for_more_than_having_done_it_before(self):
+        old = make_event(title="Jul 2024", created_by=self.admin, is_active=False)
+        shift = old.shifts.create(
+            title="Gammel", date=self.later - datetime.timedelta(days=730),
+            start_time=datetime.time(8), end_time=datetime.time(9), created_by=self.admin,
+        )
+        Assignment.objects.create(oppgave_slot=make_slot(shift, skill_name="Kjøkken"), user=self.ola, confirmed_by=self.admin)
+        ShiftSignup.objects.create(oppgave_slot=self.kitchen, user=self.ola)  # Ola's second choice, Kari's first
+        self.assertEqual(self.mapping(self.suggestion().data)["Kari"], "Kjøkken")
 
     def test_full_oppgaver_leave_people_unplaced(self):
         self.hosting.capacity = 1

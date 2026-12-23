@@ -11,6 +11,7 @@ opened at all):
 
 from django.db.models import Q
 
+from .choices import in_priority_order
 from .models import Assignment, Commendation, Event, EventCheckIn, Rating, ShiftSignup, X1Signup
 from .placement import attended
 from .standing import attendance_records
@@ -52,7 +53,8 @@ def _days(event, person, statuses, hide_plans):
         )
 
     mine = {"event": event, "user": person}
-    for signup in ShiftSignup.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill"):
+    signups = ShiftSignup.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill")
+    for signup in in_priority_order(signups):
         vakt(signup)["oppgaver"].append(signup.oppgave_slot.skill.name)
     placements = Assignment.objects.filter(**mine).select_related("oppgave_slot__shift", "oppgave_slot__skill")
     for placed in attended(placements) if hide_plans else placements:
@@ -87,7 +89,7 @@ def _days(event, person, statuses, hide_plans):
         {
             **info,
             "vakter": sorted(
-                ({**v, "oppgaver": sorted(v["oppgaver"])} for v in info["vakter"].values()),
+                (v for v in info["vakter"].values()),
                 key=lambda v: v["start_time"],
             ),
         }

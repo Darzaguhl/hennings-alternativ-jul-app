@@ -5227,23 +5227,18 @@ class HvaSomHelstRuleTests(SignupRuleBase):
         self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
         self.assertEqual(self.sign_up(self.flex(3)).status_code, 201)
 
-    def test_cannot_be_added_to_specific_oppgaver_on_the_same_vakt(self):
-        self.sign_up(self.slot(1, "Buffet"))
+    def test_it_comes_on_top_of_three_choices_as_a_fallback(self):
+        for name in ("Buffet", "Kjøkken", "Vertskap"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
-        response = self.sign_up(self.flex(1))
+        self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
+        self.assertEqual(self.sign_up(self.slot(1, "Toaletter")).status_code, 400)  # still only three choices
+        self.assertEqual(ShiftSignup.objects.count(), 4)
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("kan ikke kombineres", response.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 1)  # nothing removed to make room
-
-    def test_specific_oppgaver_cannot_be_added_to_it_on_the_same_vakt(self):
-        self.sign_up(self.flex(1))
-
-        response = self.sign_up(self.slot(1, "Buffet"))
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("hva som helst", response.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 1)
+    def test_choosing_it_first_does_not_use_up_a_choice_or_block_the_others(self):
+        self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
+        for name in ("Buffet", "Kjøkken", "Vertskap"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
     def test_it_can_be_mixed_with_specific_oppgaver_on_other_vakter(self):
         self.assertEqual(self.sign_up(self.slot(1, "Buffet")).status_code, 201)
