@@ -43,6 +43,8 @@ export interface ScheduleEntry {
   end_time: string;
   skill_name: string;
   is_flexible: boolean;
+  // Only on signups: 1, 2 or 3 in the order they were picked; null for «Hva som helst», the fallback.
+  choice?: number | null;
   // Only on assignments: at their station («på plass»). True from checking in
   // unless the event asks for a check-in at the station too.
   on_station?: boolean;

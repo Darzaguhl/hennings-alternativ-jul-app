@@ -8,6 +8,7 @@ from collections import Counter
 
 from django.db.models import Exists, OuterRef, Q
 
+from .choices import in_priority_order
 from .names import short_names_for_event
 from .inarow import around
 from .models import Assignment, EventCheckIn, OppgaveSlot, ShiftSignup
@@ -52,7 +53,8 @@ def board(shift, viewer, *, runs_the_door):
             },
         )
 
-    for signup in ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill"):
+    signups = ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill")
+    for signup in in_priority_order(signups):  # so the wishes read first choice first
         row = person(signup.user)
         skill = signup.oppgave_slot.skill
         if skill.is_flexible:
@@ -94,7 +96,7 @@ def board(shift, viewer, *, runs_the_door):
                 # For name tags and printed lists: worked out across the whole event (api/names.py).
                 "short_name": short.get(user_id) or "Uten navn",
                 **row,
-                "wishes": sorted(row["wishes"]),
+                "wishes": row["wishes"],
                 "years": len(years.get(user_id, ())),
                 "last": last.get(user_id),
             }
@@ -173,6 +175,7 @@ def overview(event):
 
 # How well a person fits an oppgave. The order is what matters.
 SIGNED_UP, WISHED, ANYTHING = 100, 60, 40
+CHOICE_STEP = 40  # more than the most that experience can add
 
 
 def suggest(shift):
@@ -199,15 +202,16 @@ def suggest(shift):
 
     def person(user):
         return people.setdefault(
-            user.pk, {"user": user, "signed": set(), "flexible": False, "wishes": {s.pk for s in user.skills.all()}}
+            user.pk, {"user": user, "signed": {}, "flexible": False, "wishes": {s.pk for s in user.skills.all()}}
         )
 
-    for signup in ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill"):
+    signups = ShiftSignup.objects.filter(shift=shift).select_related("user", "oppgave_slot__skill")
+    for signup in in_priority_order(signups):
         row = person(signup.user)
         if signup.oppgave_slot.skill.is_flexible:
             row["flexible"] = True
         else:
-            row["signed"].add(signup.oppgave_slot_id)
+            row["signed"][signup.oppgave_slot_id] = len(row["signed"])  # 0 = first choice
     # Someone who turned up with no vakt and no signup can be used anywhere.
     for checkin in EventCheckIn.objects.filter(shift=shift).select_related("user"):
         row = person(checkin.user)
@@ -229,7 +233,9 @@ def suggest(shift):
         row = unplaced[uid]
         experience = min(done_before[(uid, slot.skill_id)], 3) * 10
         if slot.pk in row["signed"]:
-            return SIGNED_UP + experience, "meldt på"
+            # A first choice counts for more than a second, whatever either has done before.
+            priority = max(0, 2 - row["signed"][slot.pk]) * CHOICE_STEP
+            return SIGNED_UP + priority + experience, "meldt på"
         if slot.pk in wish_slots[uid]:
             return WISHED + experience, "ønsket"
         if row["flexible"]:

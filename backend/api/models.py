@@ -226,7 +226,7 @@ class Event(models.Model):
     max_oppgaver_per_vakt = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
-        default=2,
+        default=3,
         help_text="Most oppgaver one volunteer may sign up for on one vakt. Blank = no limit. "
         "\"Hva som helst\" is chosen instead of oppgaver, never on top of them.",
     )

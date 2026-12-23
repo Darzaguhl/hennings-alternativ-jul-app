@@ -5186,15 +5186,15 @@ class SignupRuleBase(TestCase):
 
 
 class OppgaveLimitRuleTests(SignupRuleBase):
-    def test_two_oppgaver_per_vakt_by_default(self):
-        self.assertEqual(self.sign_up(self.slot(1, "Buffet")).status_code, 201)
-        self.assertEqual(self.sign_up(self.slot(1, "Kjøkken")).status_code, 201)
+    def test_three_oppgaver_per_vakt_by_default(self):
+        for name in ("Buffet", "Kjøkken", "Toaletter"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
-        third = self.sign_up(self.slot(1, "Toaletter"))
+        fourth = self.sign_up(self.slot(1, "Garderobe"))
 
-        self.assertEqual(third.status_code, 400)
-        self.assertIn("høyst 2 oppgaver per vakt", third.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 2)
+        self.assertEqual(fourth.status_code, 400)
+        self.assertIn("høyst 3 oppgaver per vakt", fourth.data["detail"])
+        self.assertEqual(ShiftSignup.objects.count(), 3)
 
     def test_each_vakt_has_its_own_limit(self):
         for vakt, names in ((1, ("A", "B")), (3, ("C", "D")), (5, ("E", "F"))):
@@ -5227,23 +5227,18 @@ class HvaSomHelstRuleTests(SignupRuleBase):
         self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
         self.assertEqual(self.sign_up(self.flex(3)).status_code, 201)
 
-    def test_cannot_be_added_to_specific_oppgaver_on_the_same_vakt(self):
-        self.sign_up(self.slot(1, "Buffet"))
+    def test_it_comes_on_top_of_three_choices_as_a_fallback(self):
+        for name in ("Buffet", "Kjøkken", "Vertskap"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
-        response = self.sign_up(self.flex(1))
+        self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
+        self.assertEqual(self.sign_up(self.slot(1, "Toaletter")).status_code, 400)  # still only three choices
+        self.assertEqual(ShiftSignup.objects.count(), 4)
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("kan ikke kombineres", response.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 1)  # nothing removed to make room
-
-    def test_specific_oppgaver_cannot_be_added_to_it_on_the_same_vakt(self):
-        self.sign_up(self.flex(1))
-
-        response = self.sign_up(self.slot(1, "Buffet"))
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("hva som helst", response.data["detail"])
-        self.assertEqual(ShiftSignup.objects.count(), 1)
+    def test_choosing_it_first_does_not_use_up_a_choice_or_block_the_others(self):
+        self.assertEqual(self.sign_up(self.flex(1)).status_code, 201)
+        for name in ("Buffet", "Kjøkken", "Vertskap"):
+            self.assertEqual(self.sign_up(self.slot(1, name)).status_code, 201)
 
     def test_it_can_be_mixed_with_specific_oppgaver_on_other_vakter(self):
         self.assertEqual(self.sign_up(self.slot(1, "Buffet")).status_code, 201)
@@ -5430,7 +5425,7 @@ class ConfigurableVaktRuleTests(SignupRuleBase):
         self.assertEqual(
             (data["max_oppgaver_per_vakt"], data["max_consecutive_shifts"], data["x1_min_shifts"],
              data["x1_min_core_shifts"], data["x1_core_first"], data["x1_core_last"]),
-            (2, 2, 3, 2, 5, 10),
+            (3, 2, 3, 2, 5, 10),
         )
         self.assertEqual([slot["is_flexible"] for slot in data["oppgave_slots"]], [True])
 
