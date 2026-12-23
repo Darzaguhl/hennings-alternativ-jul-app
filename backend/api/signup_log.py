@@ -34,6 +34,14 @@ def _entry(row):
     return {"at": row.created_at, "action": row.action, "source": row.source, "label": row.label, "event": row.event_id}
 
 
+def _stamp(row, when, *, signed_up):
+    if row["last_at"] is None or when > row["last_at"]:
+        row["last_at"] = when
+    # The first signup: the log keeps it even when the signup itself has been taken away or brought back.
+    if signed_up and (row["first_at"] is None or when < row["first_at"]):
+        row["first_at"] = when
+
+
 def _age(user, today):
     born = user.birthdate
     return today.year - born.year - ((today.month, today.day) < (born.month, born.day)) if born else None
@@ -99,7 +107,8 @@ def everyone(event):
                 "about": user.about,
                 "note": notes.get(user.pk, ""),
                 "record": {"events": 0, "attended": 0},
-                "last_at": None,
+                "first_at": None,  # when they first signed up
+                "last_at": None,  # the latest thing that happened
                 "sources": set(),
                 "x1": user.pk in leaders,
                 "vakter": {},
@@ -115,8 +124,7 @@ def everyone(event):
             vakt["fallback"] = True
         else:
             vakt["choices"].append({"choice": numbers[signup.pk], "name": signup.oppgave_slot.skill.name})
-        if row["last_at"] is None or signup.created_at > row["last_at"]:
-            row["last_at"] = signup.created_at
+        _stamp(row, signup.created_at, signed_up=True)
     for decision in refused:  # the signups are gone: what was wished for is kept on the answer
         vakt = vakt_of(person(decision.user), decision.shift, decision)
         ranked = 0
@@ -129,8 +137,7 @@ def everyone(event):
     for log in logs:  # newest first
         row = person(log.user)
         row["sources"].add(log.source)
-        if row["last_at"] is None or log.created_at > row["last_at"]:
-            row["last_at"] = log.created_at
+        _stamp(row, log.created_at, signed_up=log.action == "signup")
         if len(row["history"]) < HISTORY_SHOWN:
             row["history"].append(_entry(log))
 

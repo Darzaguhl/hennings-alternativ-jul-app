@@ -78,3 +78,15 @@ class SignupLogTests(SignupRuleBase):
         self.assertEqual(len(self.client.get(url).data["signup_history"]), 1)
         self.client.force_authenticate(user=self.admin)
         self.assertEqual(len(self.client.get(url).data["signup_history"]), 1)
+
+    def test_the_first_signup_is_kept_apart_from_the_latest_change(self):
+        buffet = self.slot(1, "Buffet")
+        self.post(buffet)
+        first = SignupLog.objects.get().created_at
+        self.post(self.slot(1, "Kjøkken"))
+        self.post(buffet, "withdraw")
+        (person,) = self.overview().data
+        self.assertEqual(person["first_at"], first)
+        self.assertEqual(person["last_at"], SignupLog.objects.order_by("-id").first().created_at)
+        self.assertGreater(person["last_at"], person["first_at"])
+
