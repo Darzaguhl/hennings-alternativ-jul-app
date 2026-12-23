@@ -101,6 +101,12 @@ def history(artist):
     for n in artist.contact_notes.select_related("created_by"):
         events.append({"type": "note", "id": n.id, "date": n.occurred_on.isoformat(), "at": n.created_at.isoformat(),
                        "kind": n.kind, "text": n.text, "by": _person(n.created_by)})
+    for s in artist.slots.all():
+        events.append({"type": "slot", "id": s.id, "date": s.date.isoformat(), "at": s.created_at.isoformat(),
+                       "start_time": s.start_time.strftime("%H:%M"), "end_time": s.end_time.strftime("%H:%M"), "stage": s.stage})
+    for h in artist.hotel_bookings.all():
+        events.append({"type": "hotel", "id": h.id, "date": h.check_in.isoformat(), "at": h.created_at.isoformat(),
+                       "check_out": h.check_out.isoformat(), "hotel": h.hotel.name if h.hotel else "", "guest_name": h.guest_name, "status": h.status})
     events.sort(key=lambda e: (e["date"], e["at"]), reverse=True)
     return {"events": events}
 
@@ -148,6 +154,8 @@ class ArtistViewSet(viewsets.ModelViewSet):
             source.applications.update(artist=target)
             source.messages.update(artist=target)
             source.contact_notes.update(artist=target)
+            source.slots.update(artist=target)
+            source.hotel_bookings.update(artist=target)
             target.genre = target.genre or source.genre
             target.links = "\n".join(dict.fromkeys(f"{target.links}\n{source.links}".split()))[:2000]
             target.notes = f"{target.notes}\n{source.notes}".strip()[:2000]

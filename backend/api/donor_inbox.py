@@ -157,6 +157,37 @@ def pull_in_mail(contact) -> int:
     ).update(topic=DonorMessage.TOPIC_ARTIST, artist=contact.artist)
 
 
+def pull_in_hotel_mail(contact) -> int:
+    """File earlier mail from a hotel contact's address on the hotel: mail that came before we had the address. Only
+    mail that belongs to nobody yet."""
+    if not contact.email or contact.donor.kind != Donor.KIND_HOTEL:
+        return 0
+    return DonorMessage.objects.filter(
+        from_email__iexact=contact.email, topic=DonorMessage.TOPIC_DONOR, donor__isnull=True, direction=DonorMessage.DIR_IN
+    ).update(donor=contact.donor)
+
+
+def to_hotel(message):
+    """The sender is a hotel: the one the mail is already on, else the one of that name (or a new one), with the
+    sender as a contact."""
+    donor = message.donor
+    if donor is None:
+        domain = message.from_email.rsplit("@", 1)[-1].lower() if message.from_email else ""
+        company = domain.split(".")[0].title() if domain and domain not in FREE_MAIL else ""
+        name = (message.organisation or company or message.from_name or message.from_email or "Ukjent hotell").strip()[:150]
+        donor = Donor.objects.filter(name__iexact=name).first() or Donor.objects.create(name=name, kind=Donor.KIND_HOTEL)
+    if donor.kind != Donor.KIND_HOTEL:
+        donor.kind = Donor.KIND_HOTEL
+        donor.save(update_fields=["kind"])
+    message.topic, message.donor = DonorMessage.TOPIC_DONOR, donor
+    message.volunteer, message.artist, message.signup_plan = None, None, {}
+    message.save(update_fields=["topic", "donor", "volunteer", "artist", "signup_plan"])
+    if message.from_email and not donor.contacts.filter(email__iexact=message.from_email).exists():
+        contact = DonorContact.objects.create(donor=donor, name=message.from_name, email=message.from_email, phone=message.phone)
+        pull_in_hotel_mail(contact)
+    return donor
+
+
 def history(donor) -> str:
     """What they gave the last two years, in a line, for the AI and for a person reading the message."""
     if donor is None:
