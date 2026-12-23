@@ -26,6 +26,7 @@ from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import hotel as hotel_rooms
+from . import signup_log
 from .choices import choice_numbers
 from . import ready as ready_module
 from . import work as work_module
@@ -342,6 +343,19 @@ def my_plan_hotel_request(request):
     if link is None:
         return Response(_PLAN_EXPIRED, status=status.HTTP_401_UNAUTHORIZED)
     return _hotel_request(request, link.user, link.event)
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated])
+def signup_overview(request):
+    """GET ?event=: everyone's signups for an arrangement, however they came in. Admins and eiere."""
+    events = Event.objects.filter(pk=request.query_params["event"]) if request.query_params.get("event", "").isdigit() else Event.objects.filter(is_active=True)
+    event = events.first()
+    if event is None:
+        return Response([])
+    if not event.is_admin(request.user):
+        return Response({"detail": "Only an admin can see the signups."}, status=status.HTTP_403_FORBIDDEN)
+    return Response(signup_log.everyone(event))
 
 
 @api_view(["GET"])
@@ -923,6 +937,7 @@ class UserViewSet(viewsets.ModelViewSet):
                 "events": volunteer_profile(person, request.user, is_admin=is_admin, is_staff=sees_everyone(request)),
                 # Where they sleep is theirs and the planners' business, not every team leader's.
                 "hotel": hotel_rooms.mine(person) if is_admin or person == request.user else [],
+                "signup_history": signup_log.history(person) if is_admin or person == request.user else [],
             }
         )
 
@@ -2302,6 +2317,11 @@ def _number_word(n):
     return _NUMBER_WORDS.get(n, str(n))
 
 
+def _signup_source(request):
+    """The website says so («via»: "web"); everything else signing itself up is the app."""
+    return "web" if request.data.get("via") == "web" else "app"
+
+
 def _oppgave_choice_refusal(user, slot):
     """Why this user may not add this oppgave on this vakt, or None: at most Event.max_oppgaver_per_vakt specific
     oppgaver on one vakt. «Hva som helst» comes on top, as a fallback after the choices (see choices.py). Nothing
@@ -2663,6 +2683,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
                     has_relevant_experience=has_experience,
                     experience_notes=request.data.get("experience_notes", ""),
                 )
+                signup_log.record(user, oppgave_slot, "signup", _signup_source(request))
         except IntegrityError:
             return Response(
                 {"detail": "Allerede påmeldt denne oppgaven på denne vakten."}, status=status.HTTP_400_BAD_REQUEST
@@ -2676,6 +2697,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         deleted, _ = ShiftSignup.objects.filter(oppgave_slot=oppgave_slot, user=request.user).delete()
         if not deleted:
             return Response({"detail": "Not signed up for this oppgave."}, status=status.HTTP_400_BAD_REQUEST)
+        signup_log.record(request.user, oppgave_slot, "withdraw", _signup_source(request))
         mine = {"shift": oppgave_slot.shift, "user": request.user}
         if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
             Assignment.objects.filter(**mine).delete()
