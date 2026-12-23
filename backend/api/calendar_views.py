@@ -1,8 +1,10 @@
 """The booking calendar: the programme (who plays where and when) and hotel bookings. Admin and eier only."""
 
+from django.db import transaction
 from rest_framework import serializers, viewsets
 from rest_framework.response import Response
 
+from . import hotel as hotel_rooms
 from .crm_views import IsCrmAdmin
 from .models import Donor, HotelBooking, ProgrammeSlot
 
@@ -61,8 +63,9 @@ class HotelBookingSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = HotelBooking
+        extra_kwargs = {"guest_name": {"required": False}}
         fields = [
-            "id", "guest_name", "guest_type", "artist", "artist_name", "hotel", "hotel_name", "rooms", "check_in", "check_out", "status",
+            "id", "guest", "guest_name", "guest_type", "artist", "artist_name", "hotel", "hotel_name", "rooms", "check_in", "check_out", "status",
             "cancel_by", "payment", "price", "sponsor", "sponsor_name", "notes",
         ]
 
@@ -71,7 +74,21 @@ class HotelBookingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Velg et hotell.")
         return value
 
+    def validate_guest(self, value):
+        if value and value.deleted_at is not None:
+            raise serializers.ValidationError("Den personen finnes ikke lenger.")
+        return value
+
     def validate(self, attrs):
+        current = lambda field: attrs[field] if field in attrs else getattr(self.instance, field, None)
+        person = current("guest")
+        if person:
+            if current("guest_type") == "artist":
+                raise serializers.ValidationError({"guest": "En artist har ingen profil: skriv navnet i stedet."})
+            # The name shown in the list is the person's own.
+            attrs["guest_name"] = (person.get_full_name().strip() or person.email or person.username)[:150]
+        elif not str(current("guest_name") or "").strip():
+            raise serializers.ValidationError({"guest_name": "Skriv hvem rommet er til."})
         check_in = attrs.get("check_in", getattr(self.instance, "check_in", None))
         check_out = attrs.get("check_out", getattr(self.instance, "check_out", None))
         if check_in and check_out and check_out <= check_in:
@@ -87,4 +104,20 @@ class HotelBookingViewSet(viewsets.ModelViewSet):
     serializer_class = HotelBookingSerializer
     permission_classes = [IsCrmAdmin]
     http_method_names = ["get", "post", "patch", "delete"]
-    queryset = HotelBooking.objects.select_related("artist", "sponsor", "hotel")
+    queryset = HotelBooking.objects.select_related("artist", "sponsor", "hotel", "guest")
+
+    # A person with a confirmed room is told when they get it, when it changes and when it goes.
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            hotel_rooms.tell(None, hotel_rooms.snapshot(serializer.save()))
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            before = hotel_rooms.snapshot(serializer.instance)
+            hotel_rooms.tell(before, hotel_rooms.snapshot(serializer.save()))
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            before = hotel_rooms.snapshot(instance)
+            instance.delete()
+            hotel_rooms.tell(before, None)

@@ -25,6 +25,7 @@ from .storage_errors import storing
 from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
+from . import hotel as hotel_rooms
 from . import ready as ready_module
 from . import work as work_module
 from . import todo as todo_module
@@ -288,6 +289,7 @@ def my_plan(request):
             "event": {"title": link.event.title, "volunteer_info": link.event.volunteer_info},
             "first_name": link.user.first_name,
             "placements": _with_work(link.event, publishing.told(link.event, link.user)),
+            "hotel": hotel_rooms.mine(link.user),
         }
     )
     reply["Cache-Control"] = "no-store"
@@ -309,6 +311,13 @@ def my_plan_feedback(request):
     if problem:
         return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
     return Response({"id": created.pk}, status=status.HTTP_201_CREATED)
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated])
+def my_hotel(request):
+    """The signed-in person's own hotel rooms, for their profile."""
+    return Response(hotel_rooms.mine(request.user))
 
 
 @api_view(["POST", "DELETE"])
@@ -880,6 +889,8 @@ class UserViewSet(viewsets.ModelViewSet):
                 # What they've said they'd like, e.g. from an imported list.
                 "wishes": [s.name for s in person.skills.all() if not s.is_flexible],
                 "events": volunteer_profile(person, request.user, is_admin=is_admin, is_staff=sees_everyone(request)),
+                # Where they sleep is theirs and the planners' business, not every team leader's.
+                "hotel": hotel_rooms.mine(person) if is_admin or person == request.user else [],
             }
         )
 
