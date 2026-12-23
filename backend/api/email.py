@@ -216,6 +216,18 @@ def send_placement_emails(messages) -> int:
         only_changes = m["kinds"] <= {"changed", "removed"}
         name = html.escape(m["first_name"] or "")
         items = "".join(f"<li>{html.escape(line)}</li>" for line in m["lines"])
+        if m["kinds"] == {"signup"}:  # an answer to a signup, not yet a placement
+            return {
+                "from": settings.RESEND_FROM_EMAIL,
+                "to": [m["to"]],
+                "subject": "Påmeldingen din – Alternativ Jul",
+                "html": (
+                    f"<p>Hei{' ' + name if name else ''}!</p>"
+                    f"<ul>{items}</ul>"
+                    f"{link_html(m)}"
+                    f"<p>Spørsmål? Svar til post@alternativjul.no.</p>"
+                ),
+            }
         return {
             "from": settings.RESEND_FROM_EMAIL,
             "to": [m["to"]],

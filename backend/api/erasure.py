@@ -17,6 +17,8 @@ from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from .models import (
+    SignupNote,
+    VaktDecision,
     AbsenceExcuse,
     Commendation,
     HotelBooking,
@@ -68,6 +70,8 @@ def erase_user(user):
         PasswordSetupToken.objects.filter(user=user).delete()
         Membership.objects.filter(user=user).delete()  # check-in staff access
         X1Signup.objects.filter(user=user).delete()
+        SignupNote.objects.filter(user=user).delete()
+        VaktDecision.objects.filter(user=user).update(message="")
         if address:
             Invite.objects.filter(email__iexact=address).delete()
 

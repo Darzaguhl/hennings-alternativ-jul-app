@@ -1,6 +1,6 @@
 """The priority of a volunteer's choices: the order they are picked in, «Hva som helst» last."""
 from .choices import choice_numbers
-from .models import ShiftSignup
+from .models import VaktDecision, ShiftSignup
 from .tests import SignupRuleBase
 
 
@@ -33,6 +33,7 @@ class PriorityTests(SignupRuleBase):
 
     def test_at_check_in_the_first_choice_is_suggested_first(self):
         self.pick("Vertskap", "Buffet", "Hva som helst")
+        VaktDecision.objects.update(status=VaktDecision.APPROVED)  # only approved signups count at the door
         self.client.force_authenticate(user=self.admin)
         reply = self.client.post(f"/api/events/{self.event.id}/checkin/", {"user_id": self.volunteer.id}, format="json")
         self.assertEqual(reply.status_code, 202, reply.data)

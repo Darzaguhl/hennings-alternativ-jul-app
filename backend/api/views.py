@@ -15,6 +15,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from . import decisions
 from .checkin import choose_vakt, is_closed, running_or_today
 from .live import current_shift, live
 from .leader_grid import leader_grid
@@ -74,6 +75,7 @@ from .models import (
     Shift,
     ShiftConflict,
     ShiftSignup,
+    SignupNote,
     Skill,
     StaffingStandard,
     X1Signup,
@@ -356,6 +358,56 @@ def signup_overview(request):
     if not event.is_admin(request.user):
         return Response({"detail": "Only an admin can see the signups."}, status=status.HTTP_403_FORBIDDEN)
     return Response(signup_log.everyone(event))
+
+
+def _signup_event(request, value):
+    """The arrangement meant, and the refusal if this user may not handle its signups."""
+    event = Event.objects.filter(pk=value).first() if str(value).isdigit() else None
+    if event is None:
+        return None, Response({"detail": "Fant ikke arrangementet."}, status=status.HTTP_404_NOT_FOUND)
+    if not event.is_admin(request.user):
+        return None, Response({"detail": "Only an admin can handle the signups."}, status=status.HTTP_403_FORBIDDEN)
+    return event, None
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+def signup_decide(request):
+    """POST {event, user, shifts: [id], action: approve|deny|cancel, message}. Admins and eiere."""
+    event, refused = _signup_event(request, request.data.get("event"))
+    if refused:
+        return refused
+    action_name = request.data.get("action")
+    shifts = request.data.get("shifts")
+    user_id = request.data.get("user")
+    if action_name not in (decisions.APPROVE, decisions.DENY, decisions.CANCEL):
+        return Response({"detail": "Ukjent handling."}, status=status.HTTP_400_BAD_REQUEST)
+    if not isinstance(shifts, list) or not shifts or not all(isinstance(i, int) for i in shifts):
+        return Response({"detail": "Velg minst én vakt."}, status=status.HTTP_400_BAD_REQUEST)
+    volunteer = User.objects.filter(pk=user_id, deleted_at__isnull=True).first() if isinstance(user_id, int) else None
+    if volunteer is None:
+        return Response({"detail": "Fant ikke personen."}, status=status.HTTP_404_NOT_FOUND)
+    message = str(request.data.get("message") or "")[:2000]
+    return Response({"changed": decisions.decide(event, volunteer, shifts, action_name, message, request.user)})
+
+
+@api_view(["PUT"])
+@permission_classes([permissions.IsAuthenticated])
+def signup_note(request):
+    """PUT {event, user, comment}: the planners' internal comment. Empty removes it."""
+    event, refused = _signup_event(request, request.data.get("event"))
+    if refused:
+        return refused
+    user_id = request.data.get("user")
+    volunteer = User.objects.filter(pk=user_id, deleted_at__isnull=True).first() if isinstance(user_id, int) else None
+    if volunteer is None:
+        return Response({"detail": "Fant ikke personen."}, status=status.HTTP_404_NOT_FOUND)
+    comment = str(request.data.get("comment") or "").strip()[:4000]
+    if comment:
+        SignupNote.objects.update_or_create(event=event, user=volunteer, defaults={"comment": comment, "updated_by": request.user})
+    else:
+        SignupNote.objects.filter(event=event, user=volunteer).delete()
+    return Response({"comment": comment})
 
 
 @api_view(["GET"])
@@ -713,7 +765,9 @@ def _resolve_checkin(event, user, performed_by, shift=None):
         }
 
     candidates = list(
-        ShiftSignup.objects.filter(user=user, shift=shift).select_related("shift", "oppgave_slot", "oppgave_slot__skill")
+        decisions.approved_only(ShiftSignup.objects.filter(user=user, shift=shift)).select_related(
+            "shift", "oppgave_slot", "oppgave_slot__skill"
+        )
     )
 
     if not candidates:
@@ -1173,7 +1227,7 @@ class EventViewSet(viewsets.ModelViewSet):
         shifts = running_or_today(event) if not date_param else list(event.shifts.filter(date=date))
         shifts.sort(key=lambda s: (s.date, s.start_time, s.title))
         arrived = set(EventCheckIn.objects.filter(shift__in=shifts).values_list("shift_id", "user_id"))
-        signups = ShiftSignup.objects.filter(shift__in=shifts).select_related("user", "oppgave_slot__skill")
+        signups = decisions.approved_only(ShiftSignup.objects.filter(shift__in=shifts)).select_related("user", "oppgave_slot__skill")
         by_shift = {}
         for signup in signups:
             person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
@@ -1303,6 +1357,7 @@ class EventViewSet(viewsets.ModelViewSet):
             key=lambda s: (s.date, s.oppgave_slot.shift.start_time, s.oppgave_slot.skill.is_flexible, s.created_at, s.pk),
         )
         numbers = choice_numbers(chosen)
+        answered = decisions.statuses(event=event, user=request.user)
         arrivals = EventCheckIn.objects.filter(event=event, user=request.user)
         arrival = arrivals.filter(shift=current).first() if current else arrivals.filter(date=today).first()
         return Response(
@@ -1311,7 +1366,10 @@ class EventViewSet(viewsets.ModelViewSet):
                 "volunteer_info": event.volunteer_info,
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
-                "signups": [{**entry(s), "choice": numbers.get(s.pk)} for s in chosen],
+                "signups": [
+                    {**entry(s), "choice": numbers.get(s.pk), "approval": answered.get((s.user_id, s.shift_id), "approved")}
+                    for s in chosen
+                ],
                 "assignments": [
                     # Checked in is the same as at the station, unless the event asks for more.
                     # Who leads it is told only to someone who has checked in for the vakt: this
@@ -2017,7 +2075,7 @@ class EventViewSet(viewsets.ModelViewSet):
             elif (arrival.user_id, arrival.shift_id) in placed:
                 continue
             candidates = list(
-                ShiftSignup.objects.filter(user=arrival.user, shift_id=arrival.shift_id).select_related(
+                decisions.approved_only(ShiftSignup.objects.filter(user=arrival.user, shift_id=arrival.shift_id)).select_related(
                     "shift", "shift__event", "oppgave_slot", "oppgave_slot__skill"
                 )
             )
@@ -2684,6 +2742,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
                     experience_notes=request.data.get("experience_notes", ""),
                 )
                 signup_log.record(user, oppgave_slot, "signup", _signup_source(request))
+                decisions.received(user, oppgave_slot)
         except IntegrityError:
             return Response(
                 {"detail": "Allerede påmeldt denne oppgaven på denne vakten."}, status=status.HTTP_400_BAD_REQUEST
@@ -2698,6 +2757,7 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         if not deleted:
             return Response({"detail": "Not signed up for this oppgave."}, status=status.HTTP_400_BAD_REQUEST)
         signup_log.record(request.user, oppgave_slot, "withdraw", _signup_source(request))
+        decisions.withdrawn(request.user, oppgave_slot)
         mine = {"shift": oppgave_slot.shift, "user": request.user}
         if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
             Assignment.objects.filter(**mine).delete()
