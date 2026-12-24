@@ -192,6 +192,8 @@ class DonorMessageSerializer(serializers.ModelSerializer):
     donor_name = serializers.CharField(source="donor.name", read_only=True, default=None)
     volunteer_name = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
+    plan_suggestions = serializers.SerializerMethodField()
+    plan_unmatched = serializers.SerializerMethodField()
 
     class Meta:
         model = DonorMessage
@@ -200,7 +202,7 @@ class DonorMessageSerializer(serializers.ModelSerializer):
             "signup_result", "mailbox", "artist", "from_name", "from_email", "organisation", "phone", "subject", "body",
             "donor", "donor_name", "history", "status", "handled_at",
             "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
-            "draft_instruction", "draft_subject", "draft_body",
+            "draft_instruction", "draft_subject", "draft_body", "plan_suggestions", "plan_unmatched",
         ]
         read_only_fields = [
             "id", "source", "direction", "to_email", "topic", "volunteer", "signup_plan", "signup_result", "mailbox", "artist", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
@@ -216,6 +218,16 @@ class DonorMessageSerializer(serializers.ModelSerializer):
     def get_volunteer_name(self, obj):
         user = obj.volunteer
         return (user.get_full_name().strip() or user.email) if user else None
+
+    def get_plan_suggestions(self, obj):
+        from .plan_suggestions import suggestions
+
+        return suggestions(obj)
+
+    def get_plan_unmatched(self, obj):
+        from .plan_suggestions import unmatched
+
+        return unmatched(obj)
 
 
 class DonorNoteSerializer(serializers.ModelSerializer):

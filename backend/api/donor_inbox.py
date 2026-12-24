@@ -10,6 +10,7 @@ import threading
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
+from . import plan_suggestions
 from .ai import AIError, run_task
 from .models import Artist, ArtistApplication, ArtistContact, Donor, DonorContact, DonorMessage, Event, PlanLine, current_year
 
@@ -260,6 +261,7 @@ def sort(message_id):
             "today": timezone.localdate().isoformat(),
             "donor": message.donor.name if message.donor else message.organisation,
             "history": history(message.donor),
+            "lines": plan_suggestions.lines_for_ai(message),
             "subject": message.subject,
             "body": clean_body(message.body),
         }
@@ -273,6 +275,7 @@ def sort(message_id):
         message.ai_status = DonorMessage.AI_DONE
         message.ai_category, message.ai_urgency, message.ai_summary = data["category"], data["urgency"], data["summary"]
         message.ai_extracted = {
+            "answer": data.get("answer", "uklart"),
             "items": data["items"],
             "pickup": data["pickup"],
             "next_action": data["next_action"],

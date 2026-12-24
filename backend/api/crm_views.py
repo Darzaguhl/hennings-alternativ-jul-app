@@ -17,6 +17,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
+from . import plan_suggestions
 from .crm import PIPELINE_VIEWS, donor_history, forecast, guest_totals, pipeline_counts, pipeline_queryset, plan_year
 from .crm_import import ImportError_, import_workbook
 from .crm_serializers import (
@@ -274,6 +275,32 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         message.ai_status = DonorMessage.AI_PENDING
         message.save(update_fields=["ai_status"])
         donor_inbox.start_sorting(message)
+        return Response(self.get_serializer(message).data)
+
+    def _line_id(self, request):
+        line = request.data.get("line")
+        if not isinstance(line, int):
+            raise ValidationError({"line": "Velg hvilken linje det gjelder."})
+        return line
+
+    @action(detail=True, methods=["post"], url_path="apply-plan")
+    def apply_plan(self, request, pk=None):
+        """POST {line: id}: put what this mail says about one food line on that line."""
+        message = self.get_object()
+        try:
+            message = plan_suggestions.apply(message, self._line_id(request), actor=request.user)
+        except plan_suggestions.Refused as err:
+            raise ValidationError({"detail": str(err)})
+        return Response(self.get_serializer(message).data)
+
+    @action(detail=True, methods=["post"], url_path="undo-plan")
+    def undo_plan(self, request, pk=None):
+        """POST {line: id}: take that back, if the line has not been edited since."""
+        message = self.get_object()
+        try:
+            message = plan_suggestions.undo(message, self._line_id(request))
+        except plan_suggestions.Refused as err:
+            raise ValidationError({"detail": str(err)})
         return Response(self.get_serializer(message).data)
 
     @action(detail=True, methods=["post"], url_path="apply")
