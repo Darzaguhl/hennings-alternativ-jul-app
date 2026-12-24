@@ -5,12 +5,15 @@ the whole event; an oppgave leader sees only what is about the oppgaver they lea
 requests and the vakter they are on). Each item says what it is about, how many, and how urgent; the
 dashboard turns that into text and a link."""
 
+import datetime
+
 from django.db.models import Count
 from django.utils import timezone
 
 from . import feedback as feedback_module
 from . import publishing
 from . import work
+from .live import window
 from .models import Assignment, HelpRequest, OppgaveSlot, PlacementFeedback
 from .placement import overview
 from .staffing import needs, table
@@ -45,16 +48,20 @@ def can_see(event, user) -> bool:
 
 def build(event, user):
     today = timezone.localdate()
+    now = timezone.now()
+    # A vakt is on the list until it ends. From yesterday, because one can run past midnight.
+    since = today - datetime.timedelta(days=1)
     staff = event.is_checkin_staff(user)
     standards = table(event)
 
-    slots = upcoming_slots(event, today)
+    slots = [s for s in upcoming_slots(event, since) if window(s.shift)[1] > now]
     led_by_me = {s.pk for s in slots if any(leader.pk == user.pk for leader in s.leaders.all())}
     shifts = {s.shift_id: s.shift for s in slots}
     # A shift with no oppgaver yet still belongs on the list for the people running things.
     if staff:
-        for shift in event.shifts.filter(date__gte=today):
-            shifts.setdefault(shift.pk, shift)
+        for shift in event.shifts.filter(date__gte=since):
+            if window(shift)[1] > now:
+                shifts.setdefault(shift.pk, shift)
     else:
         shifts = {pk: shift for pk, shift in shifts.items() if any(s.shift_id == pk and s.pk in led_by_me for s in slots)}
 

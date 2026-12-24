@@ -1,4 +1,5 @@
 import datetime
+from unittest import mock
 
 from django.utils import timezone
 
@@ -109,6 +110,26 @@ class VaktList(TodoBase):
         self.assertEqual((row["placed"], row["minimum"], row["unplaced"], row["unpublished"]), (1, 1, 1, 1))
         self.assertGreaterEqual(row["target"], row["minimum"])
         self.assertEqual(vakter[0]["id"], earlier.pk)  # a vakt with no oppgaver still shows up for staff
+
+    def test_a_vakt_leaves_the_list_when_it_ends_not_at_midnight(self):
+        day = self.today
+        done = self.vakt("Vakt 4", day)  # 08-16
+        self.put(self.kari, make_slot(done, skill_name="Frokost", min_count=2))
+        night = self.event.shifts.create(
+            title="Nattevakt", date=day, start_time=datetime.time(22), end_time=datetime.time(9), created_by=self.admin
+        )
+        for when, expected in (
+            ((day, 15, 59), ["Vakt 4", "Nattevakt", "Vakt 8"]),
+            ((day, 16, 1), ["Nattevakt", "Vakt 8"]),
+            ((day + datetime.timedelta(days=1), 2, 0), ["Nattevakt", "Vakt 8"]),
+            ((day + datetime.timedelta(days=1), 9, 1), ["Vakt 8"]),
+        ):
+            moment = timezone.make_aware(datetime.datetime.combine(when[0], datetime.time(*when[1:])))
+            with mock.patch("django.utils.timezone.now", return_value=moment):
+                data = self.todo(self.admin).data
+            self.assertEqual([v["title"] for v in data["vakter"]], expected, when)
+        self.assertNotIn(night.pk, [i["vakt"] for i in data["items"]])
+        self.assertNotIn(done.pk, [i["vakt"] for i in data["items"]])
 
     def test_no_names_or_contact_details(self):
         text = str(self.todo(self.admin).data)
