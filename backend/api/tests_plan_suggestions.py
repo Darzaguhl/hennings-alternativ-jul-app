@@ -73,7 +73,7 @@ class WhatIsSuggested(SuggestionBase):
         found = self.found(message)
         self.assertEqual(found[self.cake.pk]["changes"], {"status": "declined"})
         self.assertEqual(found[self.bread.pk]["changes"], {"status": "discussing"})
-        self.assertEqual(plan_suggestions.unmatched(message), ["Noe nytt"])
+        self.assertEqual([g["what"] for g in plan_suggestions.new_goods(message)], ["Noe nytt"])
 
     def test_an_amount_in_another_unit_is_not_copied(self):
         found = self.found(self.mail(self.item(self.cake, quantity=3.0, unit="kasser")))
@@ -173,3 +173,90 @@ class WhatTheAIMayPointAt(SuggestionBase):
         data = task.clean(raw, context)
         self.assertEqual([(i["line_id"], i["answer"]) for i in data["items"]], [(self.bread.pk, "ja"), (None, "uklart")])
         self.assertIsNone(data["pickup"]["time"])
+
+
+class AddingWhatIsNotInThePlan(SuggestionBase):
+    def offer(self, what="kanelboller", answer="ja", donor=None, quantity=40.0, unit="stk", pickup=None, **extra):
+        return DonorMessage.objects.create(
+            donor=donor, source=DonorMessage.SOURCE_FEED, body="x", received_at=self.received, from_name="Nisse",
+            from_email="nisse@example.test", organisation="Nissetoget", ai_status=DonorMessage.AI_DONE,
+            ai_category="tilbud",
+            ai_extracted={
+                "answer": answer, "pickup": pickup or {},
+                "items": [{"what": what, "quantity": quantity, "unit": unit, "line_id": None, "answer": answer}],
+            },
+            **extra,
+        )
+
+    def add(self, message, **data):
+        body = {"item": 0, "item_name": "Kanelbolle", "quantity": "40", "unit": "stk", "donor_name": "Nissetoget", **data}
+        return self.client.post(f"/api/donor-messages/{message.pk}/add-plan/", body, format="json")
+
+    def test_an_unknown_givers_offer_can_be_added_and_taken_back(self):
+        message = self.offer(pickup={"date": PICKUP, "time": "10:00", "needs_cold": True})
+        [good] = plan_suggestions.new_goods(message)
+        self.assertEqual(
+            (good["item_name"], good["quantity"], good["status"], good["donor_name"]),
+            ("Kanelboller", "40", "confirmed", "Nissetoget"),
+        )
+        response = self.add(message)
+        self.assertEqual(response.status_code, 200, response.data)
+        line = PlanLine.objects.get(item__name="Kanelbolle")
+        self.assertEqual((line.donor.name, line.status, line.quantity_confirmed, line.year), ("Nissetoget", "confirmed", 40, YEAR))
+        self.assertTrue(line.needs_cold)
+        self.assertEqual(timezone.localtime(line.pickup_from).hour, 10)
+        self.assertEqual(line.donor.contacts.get().email, "nisse@example.test")
+        self.assertEqual(response.data["donor"], line.donor.pk)
+        self.assertEqual(response.data["plan_new_goods"], [])
+        [row] = response.data["plan_suggestions"]
+        self.assertEqual((row["line"], row["created"]), (line.pk, True))
+
+        response = self.post(message, "undo-plan", line.pk)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertFalse(PlanLine.objects.filter(pk=line.pk).exists())
+        self.assertEqual(len(response.data["plan_new_goods"]), 1)
+
+    def test_an_unsettled_offer_goes_in_as_in_discussion(self):
+        message = self.offer(answer="uklart", donor=self.donor)
+        self.add(message)
+        line = PlanLine.objects.get(item__name="Kanelbolle")
+        self.assertEqual((line.status, line.quantity_requested, line.quantity_confirmed), ("discussing", 40, None))
+
+    def test_a_line_edited_since_is_not_removed(self):
+        message = self.offer()
+        self.add(message)
+        line = PlanLine.objects.get(item__name="Kanelbolle")
+        line.comment = "ringt"
+        line.save()
+        response = self.post(message, "undo-plan", line.pk)
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(PlanLine.objects.filter(pk=line.pk).exists())
+
+    def test_the_lists_own_name_is_offered(self):
+        message = self.offer(what="bløtkaker", unit=None)
+        [good] = plan_suggestions.new_goods(message)
+        self.assertEqual((good["item_name"], good["unit"]), ("Bløtkake", "stk"))
+
+    def test_picking_the_giver_finds_their_line_by_name(self):
+        message = self.offer(what="bløtkaker", donor=self.donor)
+        self.assertEqual(plan_suggestions.new_goods(message), [])
+        self.assertEqual(list(self.found(message)), [self.cake.pk])
+
+    def test_nothing_is_offered_for_a_no_or_an_invoice(self):
+        self.assertEqual(plan_suggestions.new_goods(self.offer(answer="nei")), [])
+        invoice = self.offer()
+        invoice.ai_category = "faktura"
+        self.assertEqual(plan_suggestions.new_goods(invoice), [])
+
+    def test_a_giver_who_already_has_the_line_is_refused_and_nothing_is_made(self):
+        message = self.offer()
+        before = FoodItem.objects.count()
+        response = self.add(message, item_name="Bløtkake", donor_name="bakeriet")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(FoodItem.objects.count(), before)
+        message.refresh_from_db()
+        self.assertIsNone(message.donor_id)
+
+    def test_a_giver_name_is_needed_when_the_sender_is_unknown(self):
+        self.assertEqual(self.add(self.offer(), donor_name="").status_code, 400)
+        self.assertFalse(PlanLine.objects.filter(item__name="Kanelbolle").exists())
