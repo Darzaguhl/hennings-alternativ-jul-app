@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
 import { EventProvider, useEvent } from "../../utils/EventContext";
+import { useAlertTap } from "../../utils/useAlertTap";
 import { useAuth } from "../AuthContext";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
@@ -17,6 +18,7 @@ const icon = (name: IconName, focusedName: IconName) =>
 function TabBar() {
   const insets = useSafeAreaInsets();
   const { isLeader, seesHendelser } = useEvent();
+  useAlertTap();
 
   return (
     <Tabs

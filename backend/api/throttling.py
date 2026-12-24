@@ -129,6 +129,12 @@ class DoorScreenRateThrottle(ClientAddressMixin, AnonRateThrottle):
     scope = "door_screen"
 
 
+class WallScreenRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The wall screens ask for the figures every 20 seconds, perhaps several behind one venue address."""
+
+    scope = "wall_screen"
+
+
 class MatScreenRateThrottle(ClientAddressMixin, AnonRateThrottle):
     """The MatServ tablets poll for orders every few seconds, several behind one venue address. A secret link is
     needed anyway, so this only stops scripted noise."""

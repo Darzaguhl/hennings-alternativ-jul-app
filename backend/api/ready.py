@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from . import publishing
 from .ai.providers import PROVIDERS
-from .models import Assignment, Membership, StaffingStandard, WorkPackage
+from .models import Assignment, DoorScreen, Membership, StaffingStandard, WorkPackage
 from .placement import overview
 from .staffing import table
 from .todo import leaderless_by_shift, upcoming_slots
@@ -59,7 +59,7 @@ def build(event):
         OK if Membership.objects.filter(event=event, role=Membership.ROLE_CHECKIN_STAFF).exists() else INFO,
         False,
     )
-    add("door", OK if any(screen.is_active for screen in event.door_screens.all()) else INFO, False)
+    add("door", OK if any(screen.is_active and screen.kind == DoorScreen.KIND_DOOR for screen in event.door_screens.all()) else INFO, False)
     add("ai", ai, False)
 
     required = [i for i in items if i["required"]]
