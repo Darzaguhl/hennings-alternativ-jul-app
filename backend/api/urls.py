@@ -18,7 +18,7 @@ from .views import (CommendationViewSet, RatingViewSet, StandingViewSet, EmailTo
                     ShiftViewSet, SkillViewSet, UserViewSet, X1SignupViewSet,
                     accept_invite, identify_inventory_photo, invite_preview,
                     oppgave_history, password_setup_preview, public_event,
-                    public_skills, push_token, door_screen_code, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_drive_stop, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, signup_overview, signup_decide, signup_note, request_password_setup, set_password)
+                    public_skills, push_token, door_screen_code, wall_screen_feed, mat_screen_feed, mat_screen_order, mat_screen_act, my_plan, my_plan_drive_stop, my_plan_feedback, my_plan_hotel_request, my_hotel, my_hotel_request, signup_overview, signup_decide, signup_note, request_password_setup, set_password)
 
 from .work_views import WorkPackageViewSet, WorkTaskViewSet
 
@@ -71,6 +71,7 @@ urlpatterns = [
 
     # A screen at the entrance shows the check-in code, authorised by its own secret link.
     path('door-screen/', door_screen_code, name='door-screen'),
+    path('wall-screen/', wall_screen_feed, name='wall-screen'),
     path('matserv/screen/', mat_screen_feed, name='matserv-screen'),
     path('matserv/screen/order/', mat_screen_order, name='matserv-order'),
     path('matserv/screen/orders/<int:order_id>/<str:action>/', mat_screen_act, name='matserv-act'),

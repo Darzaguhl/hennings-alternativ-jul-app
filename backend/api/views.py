@@ -41,6 +41,7 @@ from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
 from . import incidents
+from . import wall
 from .push import valid_token
 from .staffing import NO_NEEDS, standing_by_shift
 from .placement import attended, board, overview, suggest
@@ -114,6 +115,7 @@ from .serializers import (
 )
 from .throttling import (
     DoorScreenRateThrottle,
+    WallScreenRateThrottle,
     MatScreenRateThrottle,
     FeedbackRateThrottle,
     PlanLinkRateThrottle,
@@ -179,6 +181,28 @@ def door_screen_code(request):
     reply = Response(
         {"event": {"title": screen.event.title}, "screen_expires_at": screen.expires_at, **current_code(screen.event)}
     )
+    reply["Cache-Control"] = "no-store"
+    return reply
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([WallScreenRateThrottle])
+def wall_screen_feed(request):
+    """What a wall screen shows: counts only, no names (see wall.py). Authorised by its own secret link,
+    sent as `Authorization: WallScreen <token>`, and nothing else: it is not a login."""
+    scheme, _, raw = request.headers.get("Authorization", "").partition(" ")
+    screen = door_screen.lookup(raw.strip(), DoorScreen.KIND_WALL) if scheme == "WallScreen" else None
+    if screen is None:
+        return Response(
+            {"detail": "Skjermen er koblet fra eller utløpt. Be en ansvarlig om en ny lenke.", "code": "screen_inactive"},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+    now = timezone.now()
+    if screen.last_seen_at is None or now - screen.last_seen_at > datetime.timedelta(seconds=60):
+        DoorScreen.objects.filter(pk=screen.pk).update(last_seen_at=now)
+    reply = Response({**wall.build(screen.event, now), "screen_expires_at": screen.expires_at})
     reply["Cache-Control"] = "no-store"
     return reply
 
@@ -1599,6 +1623,14 @@ class EventViewSet(viewsets.ModelViewSet):
     def door_screens(self, request, pk=None):
         """The screens at the entrance. GET lists the ones that are on; POST {label, hours} links a
         new one and returns its secret token once (it is not kept). See api/door_screen.py."""
+        return self._screens(request, DoorScreen.KIND_DOOR)
+
+    @action(detail=True, methods=["get", "post"], url_path="wall-screens")
+    def wall_screens(self, request, pk=None):
+        """The wall screens, linked the same way as the ones at the entrance."""
+        return self._screens(request, DoorScreen.KIND_WALL)
+
+    def _screens(self, request, kind):
         event = self.get_object()
         if not event.is_checkin_staff(request.user):
             return Response({"detail": "Only check-in staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
@@ -1611,11 +1643,12 @@ class EventViewSet(viewsets.ModelViewSet):
                 return Response(
                     {"detail": f"Velg mellom 1 og {door_screen.MAX_HOURS} timer."}, status=status.HTTP_400_BAD_REQUEST
                 )
-            if door_screen.active(event).count() >= door_screen.MAX_ACTIVE:
+            if door_screen.active(event, kind).count() >= door_screen.MAX_ACTIVE:
                 return Response(
                     {"detail": "Det er mange skjermer koblet til. Koble fra noen først."}, status=status.HTTP_400_BAD_REQUEST
                 )
-            screen, raw = door_screen.create(event, request.user, label=str(request.data.get("label") or ""), hours=hours)
+            label = str(request.data.get("label") or "")
+            screen, raw = door_screen.create(event, request.user, label=label, hours=hours, kind=kind)
             return Response(
                 {"id": screen.pk, "label": screen.label, "token": raw, "expires_at": screen.expires_at},
                 status=status.HTTP_201_CREATED,
@@ -1626,17 +1659,24 @@ class EventViewSet(viewsets.ModelViewSet):
                     "id": s.pk, "label": s.label, "created_at": s.created_at,
                     "expires_at": s.expires_at, "last_seen_at": s.last_seen_at,
                 }
-                for s in door_screen.active(event)
+                for s in door_screen.active(event, kind)
             ]
         )
 
     @action(detail=True, methods=["delete"], url_path=r"door-screens/(?P<screen_id>[0-9]+)")
     def disconnect_door_screen(self, request, pk=None, screen_id=None):
         """Cut a screen off: its link stops working at once."""
+        return self._disconnect(request, screen_id, DoorScreen.KIND_DOOR)
+
+    @action(detail=True, methods=["delete"], url_path=r"wall-screens/(?P<screen_id>[0-9]+)")
+    def disconnect_wall_screen(self, request, pk=None, screen_id=None):
+        return self._disconnect(request, screen_id, DoorScreen.KIND_WALL)
+
+    def _disconnect(self, request, screen_id, kind):
         event = self.get_object()
         if not event.is_checkin_staff(request.user):
             return Response({"detail": "Only check-in staff can manage screens."}, status=status.HTTP_403_FORBIDDEN)
-        screen = get_object_or_404(DoorScreen, pk=screen_id, event=event)
+        screen = get_object_or_404(DoorScreen, pk=screen_id, event=event, kind=kind)
         if screen.revoked_at is None:
             screen.revoked_at = timezone.now()
             screen.save(update_fields=["revoked_at"])
@@ -1878,7 +1918,25 @@ class EventViewSet(viewsets.ModelViewSet):
             event=event, shift=shift, oppgave_slot=slot, reported_by=request.user, kind=kind, text=text,
             urgent=request.data.get("urgent") is True,
         )
+        if incident.urgent:
+            incidents.alert(incident)
         return Response({"id": incident.pk}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get", "patch"], url_path="incident-alerts")
+    def incident_alerts(self, request, pk=None):
+        """Who gets a push for an urgent hendelse. GET the choice and how many each group reaches;
+        PATCH {to: [keys]} to change it. Setup, so eiere and admins only."""
+        event = self.get_object()
+        if not event.is_admin(request.user):
+            return Response({"detail": "Bare eiere og admin kan endre dette."}, status=status.HTTP_403_FORBIDDEN)
+        if request.method == "PATCH":
+            chosen = request.data.get("to")
+            known = [value for value, _ in incidents.ALERT_GROUPS]
+            if not isinstance(chosen, list) or any(value not in known for value in chosen):
+                return Response({"detail": "Ukjent mottakergruppe."}, status=status.HTTP_400_BAD_REQUEST)
+            event.incident_alert_to = [value for value in known if value in chosen]
+            event.save(update_fields=["incident_alert_to"])
+        return Response({"to": event.incident_alert_to, "groups": incidents.alert_groups(event)})
 
     @action(detail=True, methods=["post"], url_path=r"incidents/(?P<incident_id>[0-9]+)/handle")
     def handle_incident(self, request, pk=None, incident_id=None):

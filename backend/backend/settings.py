@@ -87,6 +87,7 @@ REST_FRAMEWORK = {
         "password_setup_email": "5/hour",
         "inventory_identify": "30/hour",
         "door_screen": "600/hour",
+        "wall_screen": "1200/hour",
         # Tablets at the food service poll every few seconds, and several can share the venue's address.
         "mat_screen": "30000/hour",
         "feedback": "20/day",

@@ -4,10 +4,69 @@ It holds the reported incidents and the «Hent hjelp» requests, open and finish
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import HelpRequest, Incident
+from . import push
+from .models import HelpRequest, Incident, Membership, OppgaveSlot, PushDevice, User
 from .placement import _name
 
 MAX_TEXT, MAX_RESOLUTION = 1000, 300
+
+
+# Who an urgent hendelse can be sent to. The event's `incident_alert_to` holds the keys chosen.
+ALERT_GROUPS = (
+    ("admin", "Eiere og admin"),
+    ("leder", "Ledere"),
+    ("checkin_staff", "Koordinatorer"),
+    ("oppgave_leader", "Lederen for oppgaven det gjelder"),
+    ("vakt_leaders", "Alle oppgaveledere på vakten"),
+)
+_ROLES = {
+    "admin": (Membership.ROLE_OWNER, Membership.ROLE_ADMIN),
+    "leder": (Membership.ROLE_LEDER,),
+    "checkin_staff": (Membership.ROLE_CHECKIN_STAFF,),
+}
+
+
+def members(event, group, *, shift=None, slot=None):
+    """The people in one group. The leader groups are about an oppgave or a vakt; without one they are
+    every oppgave leader of the event (for saying how many a choice reaches)."""
+    if group in _ROLES:
+        return User.objects.filter(event_memberships__event=event, event_memberships__role__in=_ROLES[group]).distinct()
+    slots = OppgaveSlot.objects.filter(event=event)
+    if group == "oppgave_leader" and slot is not None:
+        slots = slots.filter(pk=slot.pk)
+    elif shift is not None:
+        # A hendelse about the whole vakt has no oppgave, so there is no leader of it to tell.
+        slots = slots.filter(shift=shift) if group == "vakt_leaders" else slots.none()
+    return User.objects.filter(pk__in=slots.values("leaders"))
+
+
+def alert_groups(event):
+    """Each group, with how many are in it and how many of those have the app on a phone."""
+    rows = []
+    for value, label in ALERT_GROUPS:
+        people = members(event, value)
+        rows.append({
+            "value": value, "label": label, "people": people.count(),
+            "with_app": PushDevice.objects.filter(user__in=people).values("user").distinct().count(),
+        })
+    return rows
+
+
+def alert(incident):
+    """Push an urgent hendelse to those the event has chosen, not to whoever reported it. The text stays
+    out: it can be about someone's health, and a locked phone shows the message to anyone."""
+    chosen = {}
+    for group in incident.event.incident_alert_to:
+        for user in members(incident.event, group, shift=incident.shift, slot=incident.oppgave_slot):
+            chosen[user.pk] = user
+    chosen.pop(incident.reported_by_id, None)
+    about = incident.oppgave_slot.skill.name if incident.oppgave_slot else "Hele vakten"
+    push.notify(
+        list(chosen.values()),
+        f"Haster: {incident.get_kind_display()}",
+        f"{about} · {incident.shift.title}. Åpne appen for å lese.",
+        {"type": "incident", "id": incident.pk},
+    )
 
 
 def may_handle(incident, user, *, runs_the_door):

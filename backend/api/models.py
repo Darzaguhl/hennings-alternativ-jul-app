@@ -126,6 +126,10 @@ class User(AbstractUser):
         return self.username
 
 
+def default_incident_alert_to():
+    return ["admin"]
+
+
 class Event(models.Model):
     """One year's Alternativ Jul. Multiple Event rows can exist (next year's
     can be set up ahead of time while this year's is still live), but
@@ -223,6 +227,9 @@ class Event(models.Model):
     # Signup rules (see views.OppgaveSlotViewSet.signup and X1SignupViewSet),
     # editable per event on the dashboard's Vakter page. The public signup
     # page mirrors them to grey options out; these are what is enforced.
+    # Who gets a push when a hendelse is marked «haster» (keys from incidents.ALERT_GROUPS). Empty: nobody.
+    incident_alert_to = models.JSONField(default=default_incident_alert_to, blank=True)
+
     max_oppgaver_per_vakt = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
@@ -670,9 +677,14 @@ class PushDevice(models.Model):
 
 
 class DoorScreen(models.Model):
-    """A screen at the entrance (a tablet on the wall) that shows the check-in code. It is never
-    signed in as a person: it holds a secret link that can only fetch this event's door code, it
-    expires, and staff can cut it off. Only a hash of the token is kept."""
+    """A screen on the wall: at the entrance it shows the check-in code, in the crew room how the vakt
+    stands (`kind`). It is never signed in as a person: it holds a secret link that can only fetch what
+    its kind shows, it expires, and staff can cut it off. Only a hash of the token is kept."""
+
+    KIND_DOOR, KIND_WALL = "door", "wall"
+    KIND_CHOICES = ((KIND_DOOR, "Innsjekk-kode"), (KIND_WALL, "Veggskjerm"))
+
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=KIND_DOOR)
 
     event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="door_screens")
     token_hash = models.CharField(max_length=64, unique=True)
