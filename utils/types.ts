@@ -94,3 +94,37 @@ export interface AppEvent {
   is_active?: boolean;
   viewer_role?: string | null;
 }
+
+// «Hendelser»: what the leaders tell each other during a vakt. The same list as on Live in the dashboard.
+export interface LogEntry {
+  key: string;
+  id: number;
+  type: "incident" | "help";
+  kind: string;
+  urgent: boolean;
+  /** The oppgave it is about; empty for the vakt as a whole. */
+  name: string;
+  text: string;
+  by: string;
+  vakt: string;
+  shift: number;
+  created_at: string;
+  closed_at: string | null;
+  closed_by: string;
+  resolution: string;
+  can_close: boolean;
+  // Help requests only.
+  needed?: number;
+}
+
+export interface LiveVakt {
+  shift: { id: number; title: string };
+  stations: { id: number; name: string; mine: boolean }[];
+}
+
+/** The part of the live view the app uses. */
+export interface LiveLog {
+  running: LiveVakt[];
+  log: LogEntry[];
+  incident_kinds: { value: string; label: string }[];
+}
