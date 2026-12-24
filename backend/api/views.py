@@ -16,7 +16,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from . import decisions
-from .checkin import choose_vakt, is_closed, running_or_today
+from .checkin import choose_vakt, is_closed, running_or_today, window
 from .live import current_shift, live
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
@@ -1233,7 +1233,12 @@ class EventViewSet(viewsets.ModelViewSet):
     def arrivals(self, request, pk=None):
         """Per vakt: who is expected, how many have arrived and who is still
         missing. For the people running the door. Without a date it is
-        today's vakter, and last night's while it is still going."""
+        today's vakter, and last night's while it is still going.
+
+        Expected on a vakt: an approved signup, a place on it, or leading an
+        oppgave there. `here` (everyone checked in, walk-ins too), `waiting`
+        (signed up, not yet approved) and the check-in window let the door see
+        where the person in front of them belongs."""
 
         event = self.get_object()
         if not event.is_checkin_staff(request.user):
@@ -1248,11 +1253,23 @@ class EventViewSet(viewsets.ModelViewSet):
         shifts = running_or_today(event) if not date_param else list(event.shifts.filter(date=date))
         shifts.sort(key=lambda s: (s.date, s.start_time, s.title))
         arrived = set(EventCheckIn.objects.filter(shift__in=shifts).values_list("shift_id", "user_id"))
-        signups = decisions.approved_only(ShiftSignup.objects.filter(shift__in=shifts)).select_related("user", "oppgave_slot__skill")
+        signups = ShiftSignup.objects.filter(shift__in=shifts)
         by_shift = {}
-        for signup in signups:
-            person = by_shift.setdefault(signup.shift_id, {}).setdefault(signup.user_id, (signup.user, []))
-            person[1].append(signup.oppgave_slot.skill.name)
+
+        def expect(shift_id, user):
+            return by_shift.setdefault(shift_id, {}).setdefault(user.pk, (user, []))[1]
+
+        for signup in decisions.approved_only(signups).select_related("user", "oppgave_slot__skill"):
+            expect(signup.shift_id, signup.user).append(signup.oppgave_slot.skill.name)
+        # Placed by hand or leading there: on the vakt with or without a signup of their own.
+        for placed in Assignment.objects.filter(shift__in=shifts).select_related("user", "oppgave_slot__skill"):
+            oppgaver = expect(placed.shift_id, placed.user)
+            if not oppgaver:
+                oppgaver.append(placed.oppgave_slot.skill.name)
+        for slot in OppgaveSlot.objects.filter(shift__in=shifts).select_related("skill").prefetch_related("leaders"):
+            for leader in slot.leaders.all():
+                expect(slot.shift_id, leader).append(f"Leder {slot.skill.name}")
+        signed_up = set(signups.values_list("shift_id", "user_id"))
 
         minimums = standing_by_shift(event)
         vakter = []
@@ -1269,6 +1286,7 @@ class EventViewSet(viewsets.ModelViewSet):
                 if (shift.pk, user_id) not in arrived
             ]
             missing.sort(key=lambda p: (p["name"] or p["email"]).lower())
+            opens, closes = window(shift)
             vakter.append(
                 {
                     "shift": shift.pk,
@@ -1280,6 +1298,12 @@ class EventViewSet(viewsets.ModelViewSet):
                     "arrived": len(people) - len(missing),
                     "closed": is_closed(shift),
                     "missing": missing,
+                    "opens": opens.isoformat(),
+                    "closes": closes.isoformat(),
+                    "here": sorted(user_id for shift_id, user_id in arrived if shift_id == shift.pk),
+                    "waiting": sorted(
+                        user_id for shift_id, user_id in signed_up if shift_id == shift.pk and user_id not in people
+                    ),
                 }
             )
         return Response({"date": date.isoformat(), "vakter": vakter})
