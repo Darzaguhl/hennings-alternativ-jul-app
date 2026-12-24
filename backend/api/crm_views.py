@@ -27,6 +27,7 @@ from .crm_serializers import (
     DonorSerializer,
     FoodItemSerializer,
     GuestCountSerializer,
+    PlanGoodSerializer,
     PlanLineSerializer,
     line_cost,
 )
@@ -289,6 +290,19 @@ class DonorMessageViewSet(viewsets.ModelViewSet):
         message = self.get_object()
         try:
             message = plan_suggestions.apply(message, self._line_id(request), actor=request.user)
+        except plan_suggestions.Refused as err:
+            raise ValidationError({"detail": str(err)})
+        return Response(self.get_serializer(message).data)
+
+    @action(detail=True, methods=["post"], url_path="add-plan")
+    def add_plan(self, request, pk=None):
+        """POST {item, item_name, quantity, unit, donor_name}: a new food line for one of the mail's goods."""
+        message = self.get_object()
+        good = PlanGoodSerializer(data=request.data)
+        good.is_valid(raise_exception=True)
+        checked = dict(good.validated_data)
+        try:
+            message = plan_suggestions.add(message, checked.pop("item"), actor=request.user, **checked)
         except plan_suggestions.Refused as err:
             raise ValidationError({"detail": str(err)})
         return Response(self.get_serializer(message).data)

@@ -185,6 +185,16 @@ class DonorSerializer(serializers.ModelSerializer):
         return reasons
 
 
+class PlanGoodSerializer(serializers.Serializer):
+    """One of a mail's goods, with what the person checked before adding it to the food plan."""
+
+    item = serializers.IntegerField(min_value=0)
+    item_name = serializers.CharField(max_length=150)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), required=False, allow_null=True)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    donor_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+
+
 class DonorMessageSerializer(serializers.ModelSerializer):
     """A message in the donor inbox. Written: who it is from, what it says, which donor it belongs to, its status
     and the reply draft. Read: what the AI made of it (a suggestion)."""
@@ -193,7 +203,7 @@ class DonorMessageSerializer(serializers.ModelSerializer):
     volunteer_name = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     plan_suggestions = serializers.SerializerMethodField()
-    plan_unmatched = serializers.SerializerMethodField()
+    plan_new_goods = serializers.SerializerMethodField()
 
     class Meta:
         model = DonorMessage
@@ -202,7 +212,7 @@ class DonorMessageSerializer(serializers.ModelSerializer):
             "signup_result", "mailbox", "artist", "from_name", "from_email", "organisation", "phone", "subject", "body",
             "donor", "donor_name", "history", "status", "handled_at",
             "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
-            "draft_instruction", "draft_subject", "draft_body", "plan_suggestions", "plan_unmatched",
+            "draft_instruction", "draft_subject", "draft_body", "plan_suggestions", "plan_new_goods",
         ]
         read_only_fields = [
             "id", "source", "direction", "to_email", "topic", "volunteer", "signup_plan", "signup_result", "mailbox", "artist", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
@@ -224,10 +234,10 @@ class DonorMessageSerializer(serializers.ModelSerializer):
 
         return suggestions(obj)
 
-    def get_plan_unmatched(self, obj):
-        from .plan_suggestions import unmatched
+    def get_plan_new_goods(self, obj):
+        from .plan_suggestions import new_goods
 
-        return unmatched(obj)
+        return new_goods(obj)
 
 
 class DonorNoteSerializer(serializers.ModelSerializer):
