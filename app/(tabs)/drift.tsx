@@ -1,16 +1,18 @@
 import React from "react";
 import ArrangementSection from "../../components/ArrangementSection";
 import CheckinSection from "../../components/CheckinSection";
+import HendelserSection from "../../components/HendelserSection";
 import NyVakt from "../../components/NyVakt";
 import PoolSection from "../../components/PoolSection";
 import { Screen } from "../../components/ui/kit";
 import { useEvent } from "../../utils/EventContext";
 
 export default function DriftScreen() {
-  const { event, isStaff, isAdmin, isLeader, reload } = useEvent();
+  const { event, isStaff, isAdmin, isLeader, seesHendelser, reload } = useEvent();
 
   return (
-    <Screen title="Drift" subtitle="Innsjekk og fordeling" onRefresh={reload}>
+    <Screen title="Drift" subtitle="Hendelser, innsjekk og fordeling" onRefresh={reload}>
+      {event && seesHendelser && <HendelserSection eventId={event.id} />}
       {event && isStaff && (
         <CheckinSection
           mode="staff"

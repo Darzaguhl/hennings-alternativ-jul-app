@@ -15,6 +15,8 @@ interface EventState {
   isStaff: boolean;
   /** Leads at least one oppgave. */
   isLeader: boolean;
+  /** Reports and reads hendelser: check-in staff, ledere and oppgave leaders. */
+  seesHendelser: boolean;
   reload: () => Promise<void>;
 }
 
@@ -61,6 +63,8 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     const event = events.find((e) => e.is_active) ?? events[0] ?? null;
     const isOwner = event?.viewer_role === "owner";
     const isAdmin = isOwner || event?.viewer_role === "admin";
+    const isStaff = isAdmin || event?.viewer_role === "checkin_staff";
+    const isLeader = shifts.some((s) => s.is_led_by_viewer);
     return {
       events,
       event,
@@ -69,8 +73,9 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
       error,
       isOwner,
       isAdmin,
-      isStaff: isAdmin || event?.viewer_role === "checkin_staff",
-      isLeader: shifts.some((s) => s.is_led_by_viewer),
+      isStaff,
+      isLeader,
+      seesHendelser: isStaff || isLeader || event?.viewer_role === "leder",
       reload,
     };
   }, [events, shifts, loading, error, reload]);

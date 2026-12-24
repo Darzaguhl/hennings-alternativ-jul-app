@@ -16,7 +16,7 @@ const icon = (name: IconName, focusedName: IconName) =>
 
 function TabBar() {
   const insets = useSafeAreaInsets();
-  const { isStaff, isLeader } = useEvent();
+  const { isLeader, seesHendelser } = useEvent();
 
   return (
     <Tabs
@@ -43,7 +43,7 @@ function TabBar() {
         options={{
           title: "Drift",
           tabBarIcon: icon("construct-outline", "construct"),
-          href: isStaff || isLeader ? undefined : null,
+          href: seesHendelser ? undefined : null,
         }}
       />
       {/* Reached from the initials and from links, not from the bar. */}
