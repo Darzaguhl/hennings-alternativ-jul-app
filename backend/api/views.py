@@ -17,7 +17,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from . import decisions
 from .checkin import choose_vakt, is_closed, running_or_today, window
-from .live import current_shift, live
+from .live import current_shift, live, running_now
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import notices
@@ -40,6 +40,7 @@ from .ai.tasks import TASKS as AI_TASKS
 from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
+from . import incidents
 from .push import valid_token
 from .staffing import NO_NEEDS, standing_by_shift
 from .placement import attended, board, overview, suggest
@@ -65,6 +66,7 @@ from .models import (
     Event,
     EventCheckIn,
     HelpRequest,
+    Incident,
     Invite,
     PublishedPlacement,
     PlacementFeedback,
@@ -684,6 +686,19 @@ def _rank_candidates(signups):
         return (experience_score, urgency <= 0, numbers.get(signup.pk, len(signups) + 1), urgency)
 
     return sorted(signups, key=sort_key)
+
+
+def _incident_kinds():
+    """What a hendelse can be about."""
+    return [{"value": value, "label": text} for value, text in Incident.KIND_CHOICES]
+
+
+def _as_id(value):
+    """An id from a request body, or None (which finds nothing) when it isn't a number."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _can_view_pool(event, user) -> bool:
@@ -1310,8 +1325,9 @@ class EventViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="live")
     def live(self, request, pk=None):
-        """The vakt running now, or the one named by ?shift=, as stations. Staff
-        see every vakt; an oppgave leader only the vakter where they lead something."""
+        """The vakter running now (`running`, two when they overlap; the next one when none is), or the one
+        named by ?shift=, as stations, with the list of hendelser. Staff see every vakt; an oppgave leader
+        only the vakter where they lead something."""
         event = self.get_object()
         runs_the_door = event.is_checkin_staff(request.user)
         shifts = list(event.shifts.all())
@@ -1327,10 +1343,17 @@ class EventViewSet(viewsets.ModelViewSet):
                 return Response({"detail": "Fant ikke vakten."}, status=status.HTTP_404_NOT_FOUND)
         else:
             shift = current_shift(shifts)
+        shown = [shift] if asked else running_now(shifts)
+        figures = {s.pk: live(s, request.user, runs_the_door=runs_the_door) for s in shown}
+        now = timezone.now()
+        earlier = [s for s in shifts if s.pk not in figures and window(s)[1] < now]
         return Response(
             {
                 "shifts": [{"id": s.pk, "title": s.title, "date": s.date} for s in shifts],
-                "live": live(shift, request.user, runs_the_door=runs_the_door) if shift else None,
+                "live": figures[shift.pk] if shift else None,
+                "running": [figures[s.pk] for s in shown],
+                "log": incidents.log(shown, request.user, runs_the_door=runs_the_door, earlier=earlier),
+                "incident_kinds": _incident_kinds(),
             }
         )
 
@@ -1822,6 +1845,49 @@ class EventViewSet(viewsets.ModelViewSet):
         if ask.closed_at is None:
             ask.closed_at = timezone.now()
             ask.save(update_fields=["closed_at"])
+        return Response({"open": False})
+
+    @action(detail=True, methods=["get", "post"], url_path="incidents")
+    def report_incident(self, request, pk=None):
+        """GET: everything reported during the event, for Historikk (eier, admin and ledere).
+        «Meld hendelse»: POST {shift, slot?, kind, text, urgent}. Anyone who can see that vakt on Live
+        may report: staff, or a leader of an oppgave on it."""
+        event = self.get_object()
+        if request.method == "GET":
+            if not event.can_run(request.user):
+                return Response({"detail": "Bare ledere kan se historikken."}, status=status.HTTP_403_FORBIDDEN)
+            entries = incidents.log(list(event.shifts.all()), request.user, runs_the_door=True)
+            return Response({"log": entries, "incident_kinds": _incident_kinds()})
+        shift = get_object_or_404(Shift, pk=_as_id(request.data.get("shift")), event=event)
+        if not (event.is_checkin_staff(request.user) or shift.is_led_by(request.user)):
+            return Response({"detail": "Bare ledere kan melde hendelser på vakten."}, status=status.HTTP_403_FORBIDDEN)
+        slot = None
+        if request.data.get("slot") not in (None, ""):
+            slot = get_object_or_404(OppgaveSlot, pk=_as_id(request.data.get("slot")), shift=shift)
+        kind = request.data.get("kind")
+        if kind not in dict(Incident.KIND_CHOICES):
+            return Response({"detail": "Velg hva det gjelder."}, status=status.HTTP_400_BAD_REQUEST)
+        text = str(request.data.get("text") or "").strip()
+        if not text:
+            return Response({"detail": "Skriv hva som har skjedd."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(text) > incidents.MAX_TEXT:
+            return Response(
+                {"detail": f"Teksten kan være på høyst {incidents.MAX_TEXT} tegn."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        incident = Incident.objects.create(
+            event=event, shift=shift, oppgave_slot=slot, reported_by=request.user, kind=kind, text=text,
+            urgent=request.data.get("urgent") is True,
+        )
+        return Response({"id": incident.pk}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path=r"incidents/(?P<incident_id>[0-9]+)/handle")
+    def handle_incident(self, request, pk=None, incident_id=None):
+        """POST {resolution?}: the hendelse is dealt with. Staff, the reporter, or the oppgave's leader."""
+        event = self.get_object()
+        incident = get_object_or_404(Incident.objects.select_related("oppgave_slot"), pk=incident_id, event=event)
+        if not incidents.may_handle(incident, request.user, runs_the_door=event.is_checkin_staff(request.user)):
+            return Response({"detail": "Du kan ikke lukke denne."}, status=status.HTTP_403_FORBIDDEN)
+        incidents.handle(incident, request.user, str(request.data.get("resolution") or "").strip())
         return Response({"open": False})
 
     @action(detail=True, methods=["get", "post"], url_path="feedback", throttle_classes=[FeedbackRateThrottle])

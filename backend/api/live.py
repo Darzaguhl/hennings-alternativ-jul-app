@@ -38,6 +38,16 @@ def current_shift(shifts, now=None):
     return min(coming, key=lambda s: window(s)[0]) if coming else None
 
 
+def running_now(shifts, now=None):
+    """Every vakt going on now, earliest first (two may overlap); else the next one to start."""
+    now = now or timezone.now()
+    running = [s for s in shifts if window(s)[0] <= now <= window(s)[1]]
+    if running:
+        return sorted(running, key=lambda s: window(s)[0])
+    coming = current_shift(shifts, now)
+    return [coming] if coming else []
+
+
 def live(shift, viewer, *, runs_the_door):
     """Every oppgave of the vakt as a station. Admins and check-in staff see the
     people at all of them; a leader sees the people at their own, and only

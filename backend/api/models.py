@@ -898,6 +898,35 @@ class HelpMove(models.Model):
         ordering = ["created_at"]
 
 
+class Incident(models.Model):
+    """«Hendelse»: something a leader reports while a vakt is running -- someone hurt, a quarrel, something
+    missing. The others who can see the vakt on Live read it, and it stays as the record afterwards."""
+
+    KIND_HEALTH, KIND_SECURITY, KIND_MISSING, KIND_OTHER = "health", "security", "missing", "other"
+    KIND_CHOICES = (
+        (KIND_HEALTH, "Helse og skade"), (KIND_SECURITY, "Sikkerhet"), (KIND_MISSING, "Mangler noe"), (KIND_OTHER, "Annet")
+    )
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="incidents")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="incidents")
+    # Blank when it is about the vakt as a whole.
+    oppgave_slot = models.ForeignKey(OppgaveSlot, on_delete=models.SET_NULL, null=True, blank=True, related_name="incidents")
+    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="incidents")
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default=KIND_OTHER)
+    text = models.TextField(max_length=1000)
+    urgent = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    handled_at = models.DateTimeField(null=True, blank=True)
+    handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    resolution = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()}: {self.text[:40]}"
+
+
 class ShiftSignup(models.Model):
     """A user's expressed interest in doing a given oppgave on its day.
 
