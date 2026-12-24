@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Q, Sum
 from django.utils import timezone
 
+from .plan_suggestions import suggestions
 from .models import GuestCount, PlanLine
 
 TWO = Decimal("0.01")
@@ -474,6 +475,7 @@ def donor_history(donor):
             "title": message.subject or message.ai_summary or message.from_name or "Melding",
             "summary": message.ai_summary, "category": message.ai_category, "status": message.status,
             "from_name": message.from_name, "direction": message.direction, "to_email": message.to_email, "body": message.body,
+            "plan_suggestions": suggestions(message),
         })
     for note in donor.contact_notes.select_related("created_by"):
         user = note.created_by

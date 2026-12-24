@@ -1818,6 +1818,7 @@ class DonorMessage(models.Model):
     ai_urgency = models.CharField(max_length=8, blank=True)
     ai_summary = models.CharField(max_length=300, blank=True)
     ai_extracted = models.JSONField(default=dict, blank=True, help_text="Items, pickup and next step as the AI read them: a suggestion.")
+    plan_result = models.JSONField(default=dict, blank=True, help_text="What was applied from it to the food plan, by whom, and what was there before.")
     ai_model = models.CharField(max_length=100, blank=True)
 
     draft_instruction = models.CharField(max_length=300, blank=True)
