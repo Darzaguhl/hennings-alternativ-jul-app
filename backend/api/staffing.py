@@ -7,7 +7,7 @@ profile's minimum, so a one-off vakt can still be set by hand."""
 
 from django.db.models import Count
 
-from .models import OppgaveSlot, Skill, StaffingStandard
+from .models import Assignment, OppgaveSlot, Shift, ShiftSignup, Skill, StaffingStandard
 
 # Lower is more important: the order oppgaver are filled in, and the reverse of
 # the order they give people away in.
@@ -64,6 +64,26 @@ def standing_by_shift(event):
         need = needs(slot, standards)
         rows.setdefault(slot.shift_id, []).append((need["minimum"], slot.placed, need["priority"]))
     return {sid: {"minimum": sum(m or 0 for m, _, _ in r), **status(r)} for sid, r in rows.items()}
+
+
+def volunteer_counts(event):
+    """{vakt id: {signed_up, needed}} for what volunteers are shown, or None when the event doesn't show it.
+    Signed up is people, not ticks: each counted once on a vakt, whether they signed up or were placed there.
+    Needed is the sum of the oppgaver's minimums, None where nothing says how many it takes."""
+    if not event.show_vakt_counts:
+        return None
+    people = {}
+    for model in (ShiftSignup, Assignment):
+        for shift_id, user_id in model.objects.filter(event=event).values_list("shift_id", "user_id"):
+            people.setdefault(shift_id, set()).add(user_id)
+    standards = table(event)
+    needed = {}
+    for slot in OppgaveSlot.objects.filter(event=event, skill__is_flexible=False).select_related("skill", "shift"):
+        needed[slot.shift_id] = needed.get(slot.shift_id, 0) + (needs(slot, standards)["minimum"] or 0)
+    return {
+        shift_id: {"signed_up": len(people.get(shift_id, ())), "needed": needed.get(shift_id) or None}
+        for shift_id in Shift.objects.filter(event=event).values_list("pk", flat=True)
+    }
 
 
 # What a vakt without oppgaver stands at.
