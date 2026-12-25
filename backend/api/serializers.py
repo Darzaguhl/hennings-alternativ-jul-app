@@ -34,7 +34,7 @@ User = get_user_model()
 class SkillSerializer(serializers.ModelSerializer):
     class Meta:
         model = Skill
-        fields = ["id", "name", "is_flexible", "priority", "rank", "color", "instructions"]
+        fields = ["id", "name", "is_flexible", "priority", "rank", "color", "summary", "instructions"]
 
 
 class PublicSkillSerializer(SkillSerializer):
@@ -42,7 +42,7 @@ class PublicSkillSerializer(SkillSerializer):
     people placed on the oppgave."""
 
     class Meta(SkillSerializer.Meta):
-        fields = ["id", "name", "is_flexible", "priority", "rank", "color"]
+        fields = ["id", "name", "is_flexible", "priority", "rank", "color", "summary"]
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -124,6 +124,9 @@ class UserAdminNoteSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "email"]
 
 
+EMAIL_TAKEN = "Denne e-postadressen er allerede registrert."
+
+
 class RegisterSerializer(serializers.ModelSerializer):
     """Public self-registration: email plus the contact details the org
     needs on file for a volunteer (name, phone, address, birthdate),
@@ -175,20 +178,20 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():
-            raise serializers.ValidationError("An account with this email already exists.")
+            raise serializers.ValidationError(EMAIL_TAKEN, code="email_exists")
         return value
 
     def validate_password(self, value):
         if not value:
             return value
         if len(value) < 8:
-            raise serializers.ValidationError("Password must be at least 8 characters.")
+            raise serializers.ValidationError("Passordet må ha minst 8 tegn.")
         validate_password_strength(value)
         return value
 
     def validate_birthdate(self, value):
         if value > timezone.localdate():
-            raise serializers.ValidationError("Birthdate can't be in the future.")
+            raise serializers.ValidationError("Fødselsdatoen kan ikke være fram i tid.")
         return value
 
     def create(self, validated_data):
@@ -208,7 +211,7 @@ class RegisterSerializer(serializers.ModelSerializer):
                     about=validated_data.get("about", ""),
                 )
         except IntegrityError:  # the form was sent twice at once: the other one made the account
-            raise serializers.ValidationError({"email": ["An account with this email already exists."]})
+            raise serializers.ValidationError({"email": [EMAIL_TAKEN]}, code="email_exists")
         return user
 
 
@@ -425,13 +428,16 @@ class PublicOppgaveSlotSerializer(serializers.ModelSerializer):
     render "for Vakt 5, here are the oppgaver you can pick"."""
 
     skill_name = serializers.CharField(source="skill.name", read_only=True)
+    skill_summary = serializers.CharField(source="skill.summary", read_only=True)
     is_flexible = serializers.BooleanField(source="skill.is_flexible", read_only=True)
     signup_count = serializers.IntegerField(read_only=True)
     is_full = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = OppgaveSlot
-        fields = ["id", "shift", "skill", "skill_name", "is_flexible", "capacity", "signup_count", "is_full"]
+        fields = [
+            "id", "shift", "skill", "skill_name", "skill_summary", "is_flexible", "capacity", "signup_count", "is_full",
+        ]
         read_only_fields = fields
 
 

@@ -43,6 +43,11 @@ class Skill(models.Model):
         default=100,
         help_text="The order within the same priority: 1 is filled first and is the last to give people away.",
     )
+    summary = models.CharField(
+        max_length=200,
+        blank=True,
+        help_text="One or two sentences about the oppgave, shown to anyone on the signup page.",
+    )
     instructions = models.TextField(
         blank=True,
         max_length=2000,
