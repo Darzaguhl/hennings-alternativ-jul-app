@@ -580,8 +580,15 @@ class RegisterView(generics.CreateAPIView):
             return Response({"detail": "Signups are not open right now."}, status=status.HTTP_403_FORBIDDEN)
 
         serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.save()
+        # An e-mail that is already registered gets a code too, so the signup page can offer the way in.
+        try:
+            serializer.is_valid(raise_exception=True)
+            user = serializer.save()
+        except ValidationError as error:
+            codes = error.get_codes()
+            if isinstance(codes, dict) and "email_exists" in codes.get("email", []):
+                return Response({**error.detail, "code": "email_exists"}, status=status.HTTP_400_BAD_REQUEST)
+            raise
 
         if not user.has_usable_password():
             setup_token = PasswordSetupToken.objects.create(user=user)
