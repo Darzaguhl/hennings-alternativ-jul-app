@@ -3,7 +3,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from . import signup_log, signup_mail
-from .models import Membership, ShiftSignup, SignupLog, User
+from .models import Event, Membership, ShiftSignup, SignupLog, User
 from .tests import SignupRuleBase
 
 
@@ -44,6 +44,7 @@ class SignupLogTests(SignupRuleBase):
         self.assertEqual(([(c["choice"], c["name"]) for c in second["choices"]], second["fallback"]), ([(1, "Oppvask")], False))
 
     def test_someone_who_withdrew_everything_is_still_listed_with_their_history(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
         buffet = self.slot(1, "Buffet")
         self.post(buffet)
         self.post(buffet, "withdraw")

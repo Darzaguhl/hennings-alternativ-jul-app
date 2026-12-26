@@ -136,14 +136,6 @@ def auto_eligible(message):
     return slots.count() == len({a["slot_id"] for a in actions}) and all(s.shift.date >= tomorrow for s in slots)
 
 
-def _forget_placement(volunteer, shift):
-    """After a withdrawal: with nothing left on this vakt, the placement and nothing else goes too (as for a
-    volunteer withdrawing themselves)."""
-    mine = {"shift": shift, "user": volunteer}
-    if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
-        Assignment.objects.filter(**mine).delete()
-
-
 def _withdraw(volunteer, slot_id):
     slot = OppgaveSlot.objects.select_related("shift", "skill").get(pk=slot_id)
     deleted, _ = ShiftSignup.objects.filter(oppgave_slot=slot, user=volunteer).delete()
@@ -151,7 +143,7 @@ def _withdraw(volunteer, slot_id):
         raise SignupRefused(f"Er ikke lenger påmeldt: {slot_label(slot)}.")
     signup_log.record(volunteer, slot, "withdraw", "email")
     decisions.withdrawn(volunteer, slot)
-    _forget_placement(volunteer, slot.shift)
+    decisions.forget_placement(volunteer, slot.shift)
     return slot
 
 
@@ -197,6 +189,15 @@ def _tell(event, volunteer, lines, undone=False):
     )
 
 
+def _refuse_leaving(volunteer, actions):
+    """Where a signup is binding, the AI doesn't take anyone off a vakt on its own: that is for a planner to
+    answer. Raising rolls everything back."""
+    ids = [a["slot_id"] for a in actions if a["action"] == "withdraw"]
+    for slot in OppgaveSlot.objects.filter(pk__in=ids).select_related("shift__event"):
+        if slot.shift.event.cancel_needs_approval and not ShiftSignup.objects.filter(user=volunteer, shift=slot.shift).exists():
+            raise SignupRefused("Påmeldingen er bindende, så en avmelding må godkjennes av en arrangør.")
+
+
 def apply(message, indexes, actor, auto=False):
     """Do the chosen actions of the plan. All or nothing: if one is refused, nothing changes and SignupRefused
     says why. The volunteer is told."""
@@ -212,6 +213,8 @@ def apply(message, indexes, actor, auto=False):
     with transaction.atomic():
         User.objects.select_for_update(no_key=True).get(pk=volunteer.pk)
         lines = _run(volunteer, chosen)
+        if auto:
+            _refuse_leaving(volunteer, chosen)
         now = timezone.now()
         message.signup_result = {
             "applied_at": now.isoformat(), "auto": auto, "by": actor.id if actor else None,

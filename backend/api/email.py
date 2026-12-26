@@ -140,7 +140,7 @@ def send_access_removed_email(user, event, role) -> bool:
 
 def send_password_setup_email(setup_token) -> bool:
     """Send a volunteer the link to set (or reset) their password so they
-    can log in to the mobile app -- sent automatically right after a
+    can log in on the website or in the app -- sent automatically right after a
     passwordless registration, and on demand via the app's "first time /
     forgot password" request flow (see views.request_password_setup), so
     the wording here deliberately doesn't assume which one this is.
@@ -162,11 +162,11 @@ def send_password_setup_email(setup_token) -> bool:
     payload = {
         "from": settings.RESEND_FROM_EMAIL,
         "to": [setup_token.user.email],
-        "subject": "Sett passord for Hennings Alternativ Jul-appen",
+        "subject": "Sett passord for Hennings Alternativ Jul",
         "html": (
             f"<p>Hei!</p>"
             f"<p>Bruk lenken under for å sette et passord for kontoen din på Hennings Alternativ Jul "
-            f"— så kan du logge inn i appen og se oppgavene og vaktene dine.</p>"
+            f"— så kan du logge inn på «Min side» på nettsiden eller i appen, og se oppgavene og vaktene dine.</p>"
             f'<p><a href="{set_password_url}">Sett passord</a></p>'
             f"<p>Har du ikke bedt om dette selv, kan du trygt ignorere denne e-posten.</p>"
         ),

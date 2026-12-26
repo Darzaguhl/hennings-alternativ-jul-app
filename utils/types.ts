@@ -85,6 +85,13 @@ export interface Schedule {
   station_checkin?: boolean;
   // How many have signed up for each vakt (and how many it takes), or null when the event doesn't show it.
   vakt_counts?: Record<string, { signed_up: number; needed: number | null }> | null;
+  // Whether the numbers are everyone who asked or only the approved.
+  vakt_counts_mode?: "requests" | "approved";
+  // The same per oppgave slot, or null when the event doesn't show it.
+  oppgave_counts?: Record<string, number> | null;
+  // Leaving a vakt is a request with a message, which the organisers answer.
+  cancel_needs_approval?: boolean;
+  cancel_requests?: Record<string, { message: string; at: string }>;
 }
 
 

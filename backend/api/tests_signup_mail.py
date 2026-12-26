@@ -10,7 +10,7 @@ from . import signup_mail
 from .ai import AIError
 from .ai.service import TaskResult
 from .ai.tasks import TASKS
-from .models import Assignment, DonorMessage, Membership, Shift, ShiftConflict, ShiftSignup, User
+from .models import Assignment, DonorMessage, Event, Membership, Shift, ShiftConflict, ShiftSignup, User
 from .tests import make_event, make_slot
 
 
@@ -174,15 +174,26 @@ class AutonomousTests(Base):
         return message, tell
 
     def test_a_clear_avmelding_from_a_known_address_is_done_alone_and_the_volunteer_is_told(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
+        self.event.refresh_from_db()  # the helper saves this object again
         message, tell = self.auto(plan_data(actions=[("withdraw", self.kjokken.id)]))
         self.assertFalse(ShiftSignup.objects.filter(user=self.kari).exists())
         self.assertEqual((message.status, message.signup_result["auto"], message.handled_by), ("handled", True, None))
         tell.assert_called_once()
 
     def test_a_simple_change_is_done_alone(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
+        self.event.refresh_from_db()  # the helper saves this object again
         message, _ = self.auto(plan_data("endring", actions=[("withdraw", self.kjokken.id), ("signup", self.oppvask.id)]))
         self.assertEqual(list(ShiftSignup.objects.filter(user=self.kari).values_list("oppgave_slot", flat=True)), [self.oppvask.id])
         self.assertTrue(message.signup_result["auto"])
+
+    def test_where_a_signup_is_binding_the_avmelding_waits_for_a_planner(self):
+        message, tell = self.auto(plan_data(actions=[("withdraw", self.kjokken.id)]))
+        self.assertTrue(ShiftSignup.objects.filter(user=self.kari).exists())
+        self.assertEqual((message.status, message.signup_result), ("new", {}))
+        self.assertIn("bindende", message.signup_plan["auto_refused"])
+        tell.assert_not_called()
 
     def test_it_waits_for_a_click_when_the_mail_is_not_clear_enough(self):
         message, tell = self.auto(plan_data(confidence="middels", actions=[("withdraw", self.kjokken.id)]))
@@ -334,3 +345,4 @@ class ByAddressTests(Base):
             signup_mail.plan(message, self.event)
         run.assert_not_called()
         self.assertTrue(message.signup_result["undone"])
+

@@ -14,7 +14,7 @@ from . import feedback as feedback_module
 from . import publishing
 from . import work
 from .live import window
-from .models import Assignment, HelpRequest, OppgaveSlot, PlacementFeedback
+from .models import Assignment, HelpRequest, OppgaveSlot, PlacementFeedback, VaktDecision
 from .placement import overview
 from .staffing import needs, table
 
@@ -121,6 +121,9 @@ def build(event, user):
 
     first_with = lambda field: next((v["id"] for v in vakter if v[field]), None)  # noqa: E731
     add("help", sum(v["open_help"] for v in vakter), URGENT, first_with("open_help"))
+    if event.is_admin(user):  # only they can answer
+        asked = VaktDecision.objects.filter(event=event, cancel_requested_at__isnull=False, shift__date__gte=since)
+        add("cancel_requests", asked.count(), URGENT)
     critical = [v for v in vakter if v["level"] == "critical"]
     add("short_critical", len(critical), URGENT, critical[0]["id"] if critical else None)
     add("work_late", packages["late"], URGENT)

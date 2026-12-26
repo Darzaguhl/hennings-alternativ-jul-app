@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Assignment, EventCheckIn, Membership, ShiftSignup, User
+from .models import Assignment, Event, EventCheckIn, Membership, ShiftSignup, User
 from .placement import attended
 from .tests import make_event, make_slot
 
@@ -157,6 +157,7 @@ class PlannedIsNotAttendedTests(PlanningBase):
         self.assertEqual([a["skill_name"] for a in mine()], ["Oppvask"])
 
     def test_withdrawing_takes_the_plan_with_it(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
         self.client.force_authenticate(user=self.kari)
         response = self.client.post(f"/api/oppgave-slots/{self.other_now.id}/withdraw/")
         self.assertEqual(response.status_code, 200)

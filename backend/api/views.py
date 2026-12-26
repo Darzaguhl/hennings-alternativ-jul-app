@@ -43,7 +43,7 @@ from .help import HelpError, send as send_help
 from . import incidents
 from . import wall
 from .push import valid_token
-from .staffing import NO_NEEDS, standing_by_shift, volunteer_counts
+from .staffing import NO_NEEDS, oppgave_counts, standing_by_shift, volunteer_counts
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -51,6 +51,7 @@ from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
 from .volunteer_import import ImportFileError, import_volunteers
 from .email import send_access_removed_email, send_invite_email, send_password_setup_email
 from .models import (
+    VaktDecision,
     DriveStop,
     HotelRequest,
     AbsenceExcuse,
@@ -69,7 +70,6 @@ from .models import (
     HelpRequest,
     Incident,
     Invite,
-    PublishedPlacement,
     PlacementFeedback,
     PushDevice,
     InventoryCategory,
@@ -158,7 +158,7 @@ def public_event(request):
     )
     if not event:
         return Response({"detail": "No event configured yet."}, status=status.HTTP_404_NOT_FOUND)
-    context = {"request": request, "vakt_counts": volunteer_counts(event)}
+    context = {"request": request, "vakt_counts": volunteer_counts(event), "oppgave_counts": oppgave_counts(event)}
     return Response(PublicEventSerializer(event, context=context).data)
 
 
@@ -428,7 +428,8 @@ def signup_decide(request):
     action_name = request.data.get("action")
     shifts = request.data.get("shifts")
     user_id = request.data.get("user")
-    if action_name not in (decisions.APPROVE, decisions.DENY, decisions.CANCEL):
+    answers = (decisions.RELEASE, decisions.KEEP)
+    if action_name not in (decisions.APPROVE, decisions.DENY, decisions.CANCEL, *answers):
         return Response({"detail": "Ukjent handling."}, status=status.HTTP_400_BAD_REQUEST)
     if not isinstance(shifts, list) or not shifts or not all(isinstance(i, int) for i in shifts):
         return Response({"detail": "Velg minst én vakt."}, status=status.HTTP_400_BAD_REQUEST)
@@ -436,7 +437,8 @@ def signup_decide(request):
     if volunteer is None:
         return Response({"detail": "Fant ikke personen."}, status=status.HTTP_404_NOT_FOUND)
     message = str(request.data.get("message") or "")[:2000]
-    return Response({"changed": decisions.decide(event, volunteer, shifts, action_name, message, request.user)})
+    handle = decisions.answer_request if action_name in answers else decisions.decide
+    return Response({"changed": handle(event, volunteer, shifts, action_name, message, request.user)})
 
 
 @api_view(["PUT"])
@@ -1484,8 +1486,18 @@ class EventViewSet(viewsets.ModelViewSet):
                     if a.shift_id in arrived_on
                 ],
                 "station_checkin": event.station_checkin,
+                # Whether leaving a vakt is a request, and the requests still waiting for an answer.
+                "cancel_needs_approval": event.cancel_needs_approval,
+                "cancel_requests": {
+                    row.shift_id: {"message": row.cancel_reason, "at": row.cancel_requested_at}
+                    for row in VaktDecision.objects.filter(
+                        event=event, user=request.user, cancel_requested_at__isnull=False
+                    )
+                },
                 # How many have signed up for each vakt, or null when the event doesn't show it.
                 "vakt_counts": volunteer_counts(event),
+                "vakt_counts_mode": event.vakt_counts_mode,
+                "oppgave_counts": oppgave_counts(event),
                 # What they were told when the plan was published, for vakter still to come that they
                 # haven't checked in to. Not the live plan, which is a draft until it is published.
                 "planned": publishing.told(event, request.user, exclude_shifts=arrived_on),
@@ -2816,6 +2828,30 @@ class ShiftViewSet(viewsets.ModelViewSet):
         serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
         return Response(serializer.data)
 
+    @action(detail=True, methods=["post", "delete"], url_path="cancel-request")
+    @transaction.atomic
+    def cancel_request(self, request, pk=None):
+        """Where a signup is binding: POST {message} asks to be taken off this vakt, DELETE takes the request
+        back. The volunteer stays on the vakt until a planner answers (signup_decide, release or keep)."""
+        shift = self.get_object()
+        User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
+        if not ShiftSignup.objects.filter(user=request.user, shift=shift).exists():
+            return Response({"detail": "Du er ikke påmeldt denne vakten."}, status=status.HTTP_400_BAD_REQUEST)
+        if request.method == "DELETE":
+            decisions.retract(request.user, shift, _signup_source(request))
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        if not shift.event.cancel_needs_approval:
+            return Response({"detail": "Du kan melde deg av selv."}, status=status.HTTP_400_BAD_REQUEST)
+        if shift.date < timezone.localdate():
+            return Response({"detail": "Vakten er allerede over."}, status=status.HTTP_400_BAD_REQUEST)
+        message = str(request.data.get("message") or "").strip()
+        if not message:
+            return Response({"detail": "Skriv hvorfor du ikke kan komme."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(message) > 1000:
+            return Response({"detail": "Skriv inntil 1000 tegn."}, status=status.HTTP_400_BAD_REQUEST)
+        row = decisions.ask_to_cancel(request.user, shift, message, _signup_source(request))
+        return Response({"message": row.cancel_reason, "at": row.cancel_requested_at}, status=status.HTTP_201_CREATED)
+
 
 class OppgaveSlotViewSet(viewsets.ModelViewSet):
     """Admin-curated (vakt, oppgave) combinations -- see OppgaveSlot.
@@ -2930,16 +2966,28 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         return Response(ShiftSignupSerializer(signup, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="withdraw")
+    @transaction.atomic
     def withdraw(self, request, pk=None):
+        """Take one oppgave back. Where a signup is binding, the last one on a vakt can't be taken back this way:
+        that is a request the planners answer (ShiftViewSet.cancel_request)."""
         oppgave_slot = self.get_object()
+        User.objects.select_for_update(no_key=True).get(pk=request.user.pk)  # the same lock a signup takes
+        on_vakt = ShiftSignup.objects.filter(user=request.user, shift=oppgave_slot.shift)
+        if (
+            oppgave_slot.shift.event.cancel_needs_approval
+            and on_vakt.filter(oppgave_slot=oppgave_slot).exists()
+            and not on_vakt.exclude(oppgave_slot=oppgave_slot).exists()
+        ):
+            return Response(
+                {"detail": decisions.CANCEL_NEEDS_REQUEST, "code": "cancel_request_required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         deleted, _ = ShiftSignup.objects.filter(oppgave_slot=oppgave_slot, user=request.user).delete()
         if not deleted:
             return Response({"detail": "Not signed up for this oppgave."}, status=status.HTTP_400_BAD_REQUEST)
         signup_log.record(request.user, oppgave_slot, "withdraw", _signup_source(request))
         decisions.withdrawn(request.user, oppgave_slot)
-        mine = {"shift": oppgave_slot.shift, "user": request.user}
-        if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
-            Assignment.objects.filter(**mine).delete()
+        decisions.forget_placement(request.user, oppgave_slot.shift)
         return Response(OppgaveSlotSerializer(oppgave_slot, context={"request": request}).data)
 
 
