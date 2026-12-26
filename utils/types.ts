@@ -54,6 +54,20 @@ export interface ScheduleEntry {
   leaders?: string[];
   // The same people, with a picture if they have one.
   leader_cards?: { name: string; photo: string | null }[];
+  meal_start?: string | null;
+  meal_end?: string | null;
+  meal_note?: string;
+  // Only on assignments: how to do the oppgave, and the colour of its name tag.
+  instructions?: string;
+  color?: string;
+}
+
+// «Julene dine» (see /users/me/history/).
+export interface History {
+  totals: { vakter: number; juler: number };
+  years: { year: string; vakter: { shift_title: string; date: string; oppgave: string | null }[] }[];
+  achievements_on: boolean;
+  achievements: { key: string; title: string; description: string; goal: number; progress: number; earned_on: string | null }[];
 }
 
 // Where they were told they are placed, when the plan was published. Not the live plan, which is a draft
@@ -69,10 +83,16 @@ export interface PlannedEntry {
   // When check-in opens, and closes (null: not until the vakt is over).
   checkin_opens: string;
   checkin_closes: string | null;
+  meal_start?: string | null;
+  meal_end?: string | null;
+  meal_note?: string;
+  instructions?: string;
 }
 
 export interface Schedule {
   date: string;
+  // Practical information every volunteer should know, one point per line.
+  volunteer_info?: string;
   // The vakt a check-in is for right now, and when it was done (attendance is
   // per vakt).
   current_shift: { id: number; title: string } | null;

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as validate_password_strength
@@ -304,6 +305,12 @@ class RequestPasswordSetupSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
 
+def _https_only(value):
+    if value and not value.startswith("https://"):
+        raise serializers.ValidationError("Lenken må begynne med https://.")
+    return value
+
+
 class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     viewer_role = serializers.SerializerMethodField()
@@ -326,6 +333,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_closes_at",
             "signups_open",
             "show_vakt_counts", "vakt_counts_mode", "show_oppgave_counts", "cancel_needs_approval",
+            "app_ios_url", "app_android_url", "show_achievements",
             "station_checkin",
             "checkin_code_rotates",
             "checkin_opens_before",
@@ -354,6 +362,13 @@ class EventSerializer(serializers.ModelSerializer):
             "checkin_opens_before": {"min_value": 0, "max_value": 240},
             "checkin_closes_after": {"min_value": 0, "max_value": 720},
         }
+
+    # These become links and QR codes for volunteers.
+    def validate_app_ios_url(self, value):
+        return _https_only(value)
+
+    def validate_app_android_url(self, value):
+        return _https_only(value)
 
     def create(self, validated_data):
         validated_data.pop("notify_volunteers", None)
@@ -472,6 +487,11 @@ class PublicEventSerializer(serializers.ModelSerializer):
     conflicts = PublicShiftConflictSerializer(many=True, read_only=True, source="shift_conflicts")
     oppgave_slots = PublicOppgaveSlotSerializer(many=True, read_only=True)
     signups_open = serializers.BooleanField(read_only=True)
+    app_push = serializers.SerializerMethodField()
+
+    def get_app_push(self, obj):
+        return settings.PUSH_ENABLED
+
 
     class Meta:
         model = Event
@@ -494,6 +514,9 @@ class PublicEventSerializer(serializers.ModelSerializer):
             "x1_core_first",
             "x1_core_last",
             "vakt_counts_mode",  # what the numbers count, so the page can name them
+            "app_ios_url",
+            "app_android_url",
+            "app_push",  # so the prompts promise notifications only when they are sent
         ]
         read_only_fields = fields
 
