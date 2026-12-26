@@ -7,6 +7,7 @@ A placement is an Assignment. It can now exist before anyone has arrived, so
 from collections import Counter
 
 from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 
 from .decisions import approved_only
 from .choices import in_priority_order
@@ -18,10 +19,26 @@ from .staffing import NO_NEEDS, RANK, needs, standing_by_shift, status, table
 
 
 def attended(assignments):
-    """Placements that count as having taken part: past years' (they were all
-    made at check-in) and this year's where the person checked in."""
+    """Placements where the person was there: they checked in to that vakt.
+
+    One exception, for older arrangements: on a past vakt of an inactive event
+    where nobody at all is checked in, there is nothing to say who was missing,
+    so the placement counts. An excused absence does not change that, since
+    excusing everyone is how admins say check-in wasn't run.
+
+    An inactive event can also be next year's being planned, or an øvelse;
+    neither gets the exception."""
     checked_in = EventCheckIn.objects.filter(user=OuterRef("user"), shift=OuterRef("shift"))
-    return assignments.filter(Q(event__is_active=False) | Q(Exists(checked_in)))
+    check_in_used = EventCheckIn.objects.filter(shift=OuterRef("shift"))
+    unrecorded = Q(event__is_active=False, event__is_rehearsal=False, date__lt=timezone.localdate()) & ~Q(
+        Exists(check_in_used)
+    )
+    return assignments.filter(Q(Exists(checked_in)) | unrecorded)
+
+
+def taken_part(assignments):
+    """What goes into someone's history: attended placements, never an øvelse's."""
+    return attended(assignments).filter(event__is_rehearsal=False)
 
 
 def _name(user):
@@ -79,7 +96,7 @@ def board(shift, viewer, *, runs_the_door):
     history = EventCheckIn.objects.filter(user_id__in=ids).exclude(event=shift.event)
     for user_id, event_id in history.values_list("user_id", "event_id"):
         years.setdefault(user_id, set()).add(event_id)
-    earlier = attended(Assignment.objects.filter(user_id__in=ids).exclude(event=shift.event))
+    earlier = taken_part(Assignment.objects.filter(user_id__in=ids).exclude(event=shift.event))
     for user_id, skill_name in earlier.order_by("date").values_list("user_id", "oppgave_slot__skill__name"):
         last[user_id] = skill_name
 
@@ -229,7 +246,7 @@ def suggest(shift):
         uid: {s.pk for s in slots if s.skill_id in row["wishes"]} for uid, row in unplaced.items()
     }
     done_before = Counter(
-        attended(Assignment.objects.filter(user_id__in=list(unplaced)).exclude(event=shift.event)).values_list(
+        taken_part(Assignment.objects.filter(user_id__in=list(unplaced)).exclude(event=shift.event)).values_list(
             "user_id", "oppgave_slot__skill_id"
         )
     )
