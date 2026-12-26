@@ -325,7 +325,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
-            "show_vakt_counts",
+            "show_vakt_counts", "vakt_counts_mode", "show_oppgave_counts", "cancel_needs_approval",
             "station_checkin",
             "checkin_code_rotates",
             "checkin_opens_before",
@@ -457,7 +457,8 @@ class PublicOppgaveSlotSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_signup_count(self, obj):
-        return None if self.context.get("vakt_counts") is None else obj.signup_count
+        counts = self.context.get("oppgave_counts")
+        return None if counts is None else counts.get(obj.pk, 0)
 
 
 class PublicEventSerializer(serializers.ModelSerializer):
@@ -492,6 +493,7 @@ class PublicEventSerializer(serializers.ModelSerializer):
             "x1_min_core_shifts",
             "x1_core_first",
             "x1_core_last",
+            "vakt_counts_mode",  # what the numbers count, so the page can name them
         ]
         read_only_fields = fields
 

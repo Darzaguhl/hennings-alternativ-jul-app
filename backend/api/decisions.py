@@ -11,9 +11,14 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from . import notices
-from .models import Assignment, OppgaveSlot, Shift, ShiftSignup, SignupLog, User, VaktDecision
+from .models import (
+    Assignment, EventCheckIn, OppgaveSlot, PublishedPlacement, Shift, ShiftSignup, SignupLog, User, VaktDecision,
+)
 
 APPROVE, DENY, CANCEL = "approve", "deny", "cancel"
+# The answers to a volunteer's request to be taken off.
+RELEASE, KEEP = "release", "keep"
+CANCEL_NEEDS_REQUEST = "Påmeldingen er bindende. Be om å bli meldt av på «Min side» på nettsiden, med en melding om hvorfor."
 _STATUS_OF = {APPROVE: VaktDecision.APPROVED, DENY: VaktDecision.DENIED, CANCEL: VaktDecision.CANCELLED}
 _REFUSED = (VaktDecision.DENIED, VaktDecision.CANCELLED)
 # A no answers a question still open; what has been approved is called off instead. Held here too, so that a page
@@ -41,6 +46,7 @@ def received(user, slot):
             VaktDecision.objects.create(user=user, shift_id=slot.shift_id, event_id=slot.event_id)
     elif row.status in _REFUSED:  # asking again after a no is a new question
         row.status, row.wishes, row.message, row.decided_by, row.decided_at = VaktDecision.WAITING, [], "", None, None
+        row.cancel_reason, row.cancel_requested_at = "", None
         row.save()
 
 
@@ -54,6 +60,76 @@ def withdrawn(user, slot):
         VaktDecision.objects.create(user=user, shift_id=slot.shift_id, event_id=slot.event_id, status=VaktDecision.APPROVED)
     elif row.status == VaktDecision.WAITING:
         row.delete()
+    elif row.cancel_requested_at:  # they could take themselves off after all
+        row.cancel_requested_at = None
+        row.save(update_fields=["cancel_requested_at"])
+
+
+def forget_placement(user, shift):
+    """After someone has left: with nothing left on this vakt, the placement and what they were told about it go
+    too, so they get no notice about it at the next publish."""
+    mine = {"shift": shift, "user": user}
+    if not ShiftSignup.objects.filter(**mine).exists() and not EventCheckIn.objects.filter(**mine).exists():
+        Assignment.objects.filter(**mine).delete()
+        PublishedPlacement.objects.filter(**mine).delete()
+
+
+def _log(event_id, user, shift, action, source):
+    SignupLog.objects.create(event_id=event_id, user=user, shift=shift, action=action, source=source, label=vakt_label(shift))
+
+
+def ask_to_cancel(user, shift, reason, source):
+    """The volunteer asks to be taken off a vakt. They stay on it until someone answers."""
+    row, _ = VaktDecision.objects.get_or_create(
+        user=user, shift=shift, defaults={"event_id": shift.event_id, "status": VaktDecision.APPROVED}
+    )
+    row.cancel_reason, row.cancel_requested_at = reason, timezone.now()
+    row.save(update_fields=["cancel_reason", "cancel_requested_at"])
+    _log(shift.event_id, user, shift, "request", source)
+    return row
+
+
+def retract(user, shift, source):
+    row = VaktDecision.objects.filter(user=user, shift=shift, cancel_requested_at__isnull=False).first()
+    if row is None:
+        return False
+    row.cancel_reason, row.cancel_requested_at = "", None
+    row.save(update_fields=["cancel_reason", "cancel_requested_at"])
+    _log(shift.event_id, user, shift, "retract", source)
+    return True
+
+
+def _take_off(user, shift, row):
+    """Remove the signups and the placement, remembering what was wished for so it can be turned around."""
+    signups = ShiftSignup.objects.filter(user=user, shift=shift)
+    # In the order they were ticked, so turning it around restores the priorities.
+    row.wishes = list(signups.order_by("created_at", "pk").values_list("oppgave_slot_id", flat=True))
+    signups.delete()
+    Assignment.objects.filter(user=user, shift=shift).delete()
+
+
+def answer_request(event, volunteer, shift_ids, action, message, by):
+    """RELEASE takes them off, KEEP leaves them on; either way they are told. Returns the vakter answered."""
+    message = (message or "").strip()
+    answered = []
+    with transaction.atomic():
+        User.objects.select_for_update(no_key=True).get(pk=volunteer.pk)
+        for shift in Shift.objects.filter(event=event, pk__in=shift_ids).order_by("date", "start_time"):
+            row = VaktDecision.objects.filter(user=volunteer, shift=shift, cancel_requested_at__isnull=False).first()
+            if row is None:
+                continue
+            if action == RELEASE:
+                _take_off(volunteer, shift, row)
+                PublishedPlacement.objects.filter(user=volunteer, shift=shift).delete()  # they are told here
+                row.status = VaktDecision.CANCELLED
+            row.cancel_requested_at = None
+            row.message, row.decided_by, row.decided_at = message, by, timezone.now()
+            row.save()
+            _log(event.pk, volunteer, shift, CANCEL if action == RELEASE else KEEP, "admin")
+            answered.append(shift)
+        if answered:
+            _tell(event, volunteer, answered, action, message)
+    return [shift.pk for shift in answered]
 
 
 def vakt_label(shift):
@@ -84,10 +160,8 @@ def decide(event, volunteer, shift_ids, action, message, by):
                             ShiftSignup.objects.get_or_create(oppgave_slot=slots[pk], user=volunteer)
                     row.wishes = []
             else:
-                # In the order they were ticked, so turning it around restores the priorities.
-                row.wishes = list(signups.order_by("created_at", "pk").values_list("oppgave_slot_id", flat=True))
-                signups.delete()
-                Assignment.objects.filter(user=volunteer, shift=shift).delete()
+                _take_off(volunteer, shift, row)
+                row.cancel_requested_at = None
             row.status, row.message, row.decided_by, row.decided_at = status, message, by, timezone.now()
             row.save()
             SignupLog.objects.create(
@@ -104,6 +178,8 @@ def _tell(event, volunteer, shifts, action, message):
         APPROVE: "Påmeldingen din er godkjent",
         DENY: "Vi kan dessverre ikke ta deg imot",
         CANCEL: "Påmeldingen din er kansellert",
+        RELEASE: "Du er meldt av",
+        KEEP: "Du står fortsatt på vakten",
     }[action]
     lines = [f"{first}: {vakt_label(shift)}" for shift in shifts]
     if action == APPROVE:

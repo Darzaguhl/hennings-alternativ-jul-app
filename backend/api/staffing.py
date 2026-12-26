@@ -7,6 +7,7 @@ profile's minimum, so a one-off vakt can still be set by hand."""
 
 from django.db.models import Count
 
+from . import decisions
 from .models import Assignment, OppgaveSlot, Shift, ShiftSignup, Skill, StaffingStandard
 
 # Lower is more important: the order oppgaver are filled in, and the reverse of
@@ -66,15 +67,24 @@ def standing_by_shift(event):
     return {sid: {"minimum": sum(m or 0 for m, _, _ in r), **status(r)} for sid, r in rows.items()}
 
 
+def _counted(event, model):
+    """The signups or placements whose people go into the numbers volunteers are shown."""
+    rows = model.objects.filter(event=event)
+    if model is ShiftSignup and event.vakt_counts_mode == event.COUNT_APPROVED:
+        rows = decisions.approved_only(rows)
+    return rows
+
+
 def volunteer_counts(event):
     """{vakt id: {signed_up, needed}} for what volunteers are shown, or None when the event doesn't show it.
     Signed up is people, not ticks: each counted once on a vakt, whether they signed up or were placed there.
+    Event.vakt_counts_mode says whether signups still waiting for an answer are among them.
     Needed is the sum of the oppgaver's minimums, None where nothing says how many it takes."""
     if not event.show_vakt_counts:
         return None
     people = {}
     for model in (ShiftSignup, Assignment):
-        for shift_id, user_id in model.objects.filter(event=event).values_list("shift_id", "user_id"):
+        for shift_id, user_id in _counted(event, model).values_list("shift_id", "user_id"):
             people.setdefault(shift_id, set()).add(user_id)
     standards = table(event)
     needed = {}
@@ -83,6 +93,21 @@ def volunteer_counts(event):
     return {
         shift_id: {"signed_up": len(people.get(shift_id, ())), "needed": needed.get(shift_id) or None}
         for shift_id in Shift.objects.filter(event=event).values_list("pk", flat=True)
+    }
+
+
+def oppgave_counts(event):
+    """{oppgave slot id: people signed up for it or placed on it}, counted as the vakt numbers are, or None when
+    the event doesn't show numbers per oppgave."""
+    if not event.show_oppgave_counts:
+        return None
+    people = {}
+    for model in (ShiftSignup, Assignment):
+        for slot_id, user_id in _counted(event, model).values_list("oppgave_slot_id", "user_id"):
+            people.setdefault(slot_id, set()).add(user_id)
+    return {
+        slot_id: len(people.get(slot_id, ()))
+        for slot_id in OppgaveSlot.objects.filter(event=event).values_list("pk", flat=True)
     }
 
 

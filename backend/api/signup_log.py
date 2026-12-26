@@ -91,6 +91,8 @@ def everyone(event):
                 "end_time": shift.end_time, "choices": [], "fallback": False,
                 "status": decision.status if decision else VaktDecision.APPROVED,
                 "message": decision.message if decision else "",
+                "cancel_reason": decision.cancel_reason if decision else "",
+                "cancel_requested_at": decision.cancel_requested_at if decision else None,
             },
         )
 

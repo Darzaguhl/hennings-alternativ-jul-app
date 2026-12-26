@@ -25,6 +25,8 @@ export default function VakterScreen() {
   const [asking, setAsking] = useState<{ slot: OppgaveSlot; shift: Shift } | null>(null);
   const [hasExperience, setHasExperience] = useState(false);
   const [experienceNotes, setExperienceNotes] = useState("");
+  const [leaving, setLeaving] = useState<Shift | null>(null);
+  const [reason, setReason] = useState("");
 
   const load = useCallback(async () => {
     if (!event) return;
@@ -75,6 +77,29 @@ export default function VakterScreen() {
         setProblem({ shift: slot.shift, message: "Fikk ikke kontakt. Prøv igjen." });
       } finally {
         setBusy(null);
+      }
+    },
+    [apiFetch, load]
+  );
+
+  // Where a signup is binding: ask to be taken off a vakt, or take that request back.
+  const askToLeave = useCallback(
+    async (shift: number, method: "POST" | "DELETE", message = "") => {
+      setProblem(null);
+      try {
+        const response = await apiFetch(`/api/shifts/${shift}/cancel-request/`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message }),
+        });
+        if (!response.ok) {
+          const reply = await response.json().catch(() => null);
+          setProblem({ shift, message: errorMessage(reply, "Det gikk ikke. Prøv igjen.") });
+        }
+        await load();
+      } catch (err) {
+        console.error("Error on cancel request", err);
+        setProblem({ shift, message: "Fikk ikke kontakt. Prøv igjen." });
       }
     },
     [apiFetch, load]
@@ -138,6 +163,9 @@ export default function VakterScreen() {
                 const expanded = open === shift.id;
                 const count = schedule.vakt_counts?.[shift.id];
                 const missing = count?.needed ? Math.max(count.needed - count.signed_up, 0) : 0;
+                const word = schedule.vakt_counts_mode === "approved" ? "godkjent" : "påmeldt";
+                const binding = schedule.cancel_needs_approval === true;
+                const request = schedule.cancel_requests?.[shift.id];
                 return (
                   <Card key={shift.id}>
                     <TouchableOpacity
@@ -151,7 +179,7 @@ export default function VakterScreen() {
                         <Text style={text.muted}>{timeRange(shift.start_time, shift.end_time)}</Text>
                         {count ? (
                           <Text style={[text.muted, missing > 0 && styles.missing]}>
-                            {count.needed ? `${count.signed_up} av ${count.needed} påmeldt` : `${count.signed_up} påmeldt`}
+                            {count.needed ? `${count.signed_up} av ${count.needed} ${word}` : `${count.signed_up} ${word}`}
                             {missing > 0 && shift.date >= today ? ` · mangler ${missing}` : ""}
                           </Text>
                         ) : null}
@@ -172,6 +200,25 @@ export default function VakterScreen() {
                       </View>
                     )}
                     {problem?.shift === shift.id ? <Text style={text.error}>{problem.message}</Text> : null}
+                    {binding && own.length > 0 && shift.date >= today ? (
+                      request ? (
+                        <>
+                          <Text style={text.muted}>
+                            Du har bedt om å bli meldt av. Du står på vakten til arrangøren har svart.
+                          </Text>
+                          <Button label="Trekk forespørselen" variant="secondary" onPress={() => askToLeave(shift.id, "DELETE")} />
+                        </>
+                      ) : expanded ? (
+                        <Button
+                          label="Kan ikke komme"
+                          variant="secondary"
+                          onPress={() => {
+                            setReason("");
+                            setLeaving(shift);
+                          }}
+                        />
+                      ) : null
+                    ) : null}
                     {expanded && slotsFor(shift.id).length > 0 && shift.date >= today ? (
                       <Text style={text.muted}>
                         Velg i den rekkefølgen du helst vil: den første er førstevalget. «Hva som helst» kan legges til i tillegg.
@@ -188,15 +235,16 @@ export default function VakterScreen() {
                           <View key={slot.id} style={styles.slot}>
                             <View style={styles.shiftText}>
                               <Text style={text.body}>{slot.skill_name}</Text>
-                              {schedule.vakt_counts === null ? null : (
+                              {schedule.oppgave_counts ? (
                                 <Text style={text.muted}>
-                                  {slot.capacity === null
-                                    ? `${slot.signup_count} påmeldt`
-                                    : `${slot.signup_count} av ${slot.capacity} påmeldt`}
+                                  {schedule.oppgave_counts[slot.id] ?? 0}
+                                  {slot.capacity === null ? "" : ` av ${slot.capacity}`} {word}
                                 </Text>
-                              )}
+                              ) : null}
                             </View>
-                            {past ? null : signedUp ? (
+                            {past ? null : signedUp && binding && own.length === 1 ? (
+                              <Badge tone="success" label="Påmeldt" />
+                            ) : signedUp ? (
                               <Button
                                 label="Meld av"
                                 variant="secondary"
@@ -251,6 +299,36 @@ export default function VakterScreen() {
               }}
             />
             <Button label="Avbryt" variant="secondary" onPress={() => setAsking(null)} />
+          </Card>
+        </View>
+      </Modal>
+
+      <Modal transparent animationType="slide" visible={!!leaving} onRequestClose={() => setLeaving(null)}>
+        <View style={styles.overlay}>
+          <Card>
+            <Text style={text.heading}>{leaving?.title}</Text>
+            <Text style={text.body}>
+              Påmeldingen er bindende. Fortell hvorfor du ikke kan komme, så svarer arrangøren deg.
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Hvorfor kan du ikke komme?"
+              placeholderTextColor={colors.ink400}
+              value={reason}
+              onChangeText={setReason}
+              maxLength={1000}
+              multiline
+            />
+            <Button
+              label="Send forespørsel"
+              disabled={!reason.trim()}
+              onPress={() => {
+                const current = leaving;
+                setLeaving(null);
+                if (current) askToLeave(current.id, "POST", reason.trim());
+              }}
+            />
+            <Button label="Avbryt" variant="secondary" onPress={() => setLeaving(null)} />
           </Card>
         </View>
       </Modal>

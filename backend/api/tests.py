@@ -687,6 +687,7 @@ class OppgaveSlotSignupEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_withdraw_removes_signup(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
         self.client.post(f"/api/oppgave-slots/{self.hosting_slot.id}/signup/")
 
         response = self.client.post(f"/api/oppgave-slots/{self.hosting_slot.id}/withdraw/")
@@ -2823,6 +2824,7 @@ class PublicEventEndpointTests(TestCase):
         self.assertNotIn("leaders", response.data["shifts"][0])
 
     def test_public_event_exposes_oppgave_slots(self):
+        Event.objects.update(show_oppgave_counts=True)
         slot = make_slot(self.kitchen, skill_name="Kokk", capacity=3)
 
         response = self.client.get("/api/public/event/")

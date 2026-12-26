@@ -45,6 +45,7 @@ class FewQueriesTests(PlanningBase):
         self.assertLess(n, 10)
 
     def test_the_counts_are_still_right(self):
+        Event.objects.update(show_oppgave_counts=True)
         Assignment.objects.create(oppgave_slot=self.kitchen, user=self.kari)
         slots, _ = self.queries(f"/api/oppgave-slots/?event={self.event.id}", self.admin)
         kitchen = next(s for s in slots if s["id"] == self.kitchen.id)

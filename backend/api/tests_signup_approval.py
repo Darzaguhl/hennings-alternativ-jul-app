@@ -2,7 +2,7 @@
 from unittest.mock import patch
 
 from . import signup_log
-from .models import Assignment, Membership, ShiftSignup, SignupLog, SignupNote, User, VaktDecision
+from .models import Assignment, Event, Membership, ShiftSignup, SignupLog, SignupNote, User, VaktDecision
 from .placement import board, suggest
 from .tests import SignupRuleBase
 
@@ -74,6 +74,7 @@ class ApprovalTests(SignupRuleBase):
         )
 
     def test_signing_up_again_after_a_no_waits_again_and_a_swap_after_a_yes_does_not(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
         buffet, kitchen = self.slot(1, "Buffet"), self.slot(1, "Kjøkken")
         self.post(buffet)
         self.decide("deny", 1)
@@ -95,6 +96,7 @@ class ApprovalTests(SignupRuleBase):
         self.assertEqual((self.status(1), ShiftSignup.objects.count()), ("cancelled", 0))
 
     def test_withdrawing_an_unanswered_signup_leaves_no_question(self):
+        Event.objects.update(cancel_needs_approval=False)  # leaving on their own
         buffet = self.slot(1, "Buffet")
         self.post(buffet)
         self.post(buffet, "withdraw")

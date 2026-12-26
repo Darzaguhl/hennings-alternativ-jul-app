@@ -237,6 +237,15 @@ class Event(models.Model):
 
     # Volunteers see how many have signed up for each vakt, so that the thin ones get filled.
     show_vakt_counts = models.BooleanField(default=True)
+    # What the numbers count: everyone who has asked to join (or was placed), or only those a planner has said yes to.
+    COUNT_REQUESTS, COUNT_APPROVED = "requests", "approved"
+    vakt_counts_mode = models.CharField(
+        max_length=8, choices=((COUNT_REQUESTS, "Påmeldte"), (COUNT_APPROVED, "Godkjente")), default=COUNT_REQUESTS
+    )
+    show_oppgave_counts = models.BooleanField(default=False)  # the same numbers for each oppgave
+    # A signup is binding: leaving a vakt takes a request with a message, which the planners answer. Off, the
+    # volunteer takes themselves off.
+    cancel_needs_approval = models.BooleanField(default=True)
     max_oppgaver_per_vakt = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
@@ -2063,7 +2072,8 @@ class SignupLog(models.Model):
         max_length=8,
         choices=(
             ("signup", "Meldte på"), ("withdraw", "Meldte av"), ("approve", "Godkjent"), ("deny", "Avslått"),
-            ("cancel", "Kansellert"),
+            ("cancel", "Kansellert"), ("request", "Ba om å bli meldt av"), ("retract", "Trakk forespørselen"),
+            ("keep", "Beholdt på vakten"),
         ),
     )
     source = models.CharField(max_length=7, choices=SOURCE_CHOICES, default="unknown")
@@ -2092,6 +2102,9 @@ class VaktDecision(models.Model):
     message = models.TextField(blank=True, help_text="Sent to the volunteer with the answer.")
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     decided_at = models.DateTimeField(null=True, blank=True)
+    # The volunteer's request to be taken off. It is open while cancel_requested_at is set; the reason stays.
+    cancel_reason = models.TextField(blank=True)
+    cancel_requested_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         unique_together = ("user", "shift")
