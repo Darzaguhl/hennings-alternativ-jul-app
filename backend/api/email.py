@@ -212,6 +212,15 @@ def send_placement_emails(messages) -> int:
             return ""
         return f'<p><a href="{html.escape(m["link"], quote=True)}">Se planen din og send oss en melding</a></p>'
 
+    def app_html(m):
+        # The arrangement's own https addresses, checked when they were saved, and escaped here all the same.
+        links = m.get("app_links")
+        if not links:
+            return ""
+        anchors = " · ".join(f'<a href="{html.escape(url, quote=True)}">{name}</a>' for name, url in links)
+        also = " og får beskjed om endringer" if settings.PUSH_ENABLED else ""
+        return f"<p>Last ned appen, så sjekker du deg selv inn i døra{also}: {anchors}</p>"
+
     def payload(m):
         only_changes = m["kinds"] <= {"changed", "removed"}
         name = html.escape(m["first_name"] or "")
@@ -251,6 +260,7 @@ def send_placement_emails(messages) -> int:
                 f"{link_html(m)}"
                 f"<p>Du hører hvem som leder oppgaven når du sjekker inn. "
                 f"Passer det ikke? Gi tilbakemelding på siden over (eller i appen), eller svar til post@alternativjul.no.</p>"
+                f"{app_html(m)}"
                 f"<p>Vi gleder oss til å se deg!</p>"
             ),
         }

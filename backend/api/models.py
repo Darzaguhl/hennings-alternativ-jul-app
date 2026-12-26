@@ -174,6 +174,13 @@ class Event(models.Model):
         blank=True,
         help_text="Volunteer registration is closed after this time. Blank = no upper bound.",
     )
+    app_ios_url = models.URLField(
+        blank=True, help_text="Where the app is downloaded for iPhone. The prompts to get the app are hidden while both are blank."
+    )
+    app_android_url = models.URLField(blank=True, help_text="Where the app is downloaded for Android.")
+    show_achievements = models.BooleanField(
+        default=True, help_text="Whether volunteers see achievements beside the vakter they have done («Julene dine»)."
+    )
     volunteer_info = models.TextField(
         blank=True, max_length=4000, help_text="Practical information every volunteer should know, one point per line."
     )

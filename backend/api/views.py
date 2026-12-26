@@ -26,6 +26,7 @@ from .storage_errors import storing
 from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
+from . import history as history_module
 from . import hotel as hotel_rooms
 from . import signup_log
 from . import drives
@@ -1065,6 +1066,11 @@ class UserViewSet(viewsets.ModelViewSet):
             }
         )
 
+    @action(detail=False, methods=["get"], url_path="me/history")
+    def my_history(self, request):
+        """«Julene dine»: one's own attended vakter and achievements (see api/history.py)."""
+        return Response(history_module.history(request.user))
+
     @action(detail=False, methods=["get"], url_path="me")
     def me(self, request):
         serializer = self.get_serializer(request.user)
@@ -1481,6 +1487,8 @@ class EventViewSet(viewsets.ModelViewSet):
                         "on_station": a.on_station_at is not None or not event.station_checkin,
                         "leaders": leaders_of(a),
                         "leader_cards": leader_cards(a),
+                        "instructions": a.oppgave_slot.skill.instructions,
+                        "color": a.oppgave_slot.skill.color,
                     }
                     for a in mine(Assignment)
                     if a.shift_id in arrived_on
@@ -2827,6 +2835,70 @@ class ShiftViewSet(viewsets.ModelViewSet):
             assignments = assignments.filter(oppgave_slot__leaders=request.user)
         serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
         return Response(serializer.data)
+
+    @action(detail=True, methods=["put"], url_path="my-oppgaver")
+    @transaction.atomic
+    def my_oppgaver(self, request, pk=None):
+        """PUT {slots: [oppgave slot ids, first choice first], flexible: true|false}: change which oppgaver one wants
+        on a vakt one is already signed up for, all at once. That is what makes it possible to swap the only oppgave
+        where a signup is binding. It never adds or removes a vakt, so the answer the planners gave stands."""
+        shift = self.get_object()
+        user = request.user
+        User.objects.select_for_update(no_key=True).get(pk=user.pk)  # the same locks a signup takes
+        slots = {
+            s.pk: s
+            for s in OppgaveSlot.objects.select_for_update(no_key=True, of=("self",))
+            .select_related("skill", "shift__event", "event")
+            .filter(shift=shift)
+        }
+        mine = list(ShiftSignup.objects.filter(user=user, shift=shift).select_related("oppgave_slot__skill"))
+
+        def refuse(detail):
+            return Response({"detail": detail}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not mine:
+            return refuse("Du er ikke påmeldt denne vakten.")
+        if shift.date < timezone.localdate():
+            return refuse("Vakten er allerede over.")
+        wanted = request.data.get("slots")
+        if not isinstance(wanted, list) or not all(isinstance(i, int) for i in wanted) or len(set(wanted)) != len(wanted):
+            return refuse("Velg oppgavene på nytt.")
+        if not all(i in slots and not slots[i].skill.is_flexible for i in wanted):
+            return refuse("En av oppgavene finnes ikke på denne vakten.")
+        limit = shift.event.max_oppgaver_per_vakt
+        if limit and len(wanted) > limit:
+            return refuse(f"Du kan velge høyst {limit} {'oppgave' if limit == 1 else 'oppgaver'} per vakt.")
+        if request.data.get("flexible") is True:
+            wanted = wanted + [s.pk for s in slots.values() if s.skill.is_flexible][:1]
+        if not wanted:
+            return refuse("Velg minst én oppgave. Kan du ikke komme, meld deg av vakten.")
+
+        had = {s.oppgave_slot_id: s for s in mine}
+        full = next((slots[i] for i in wanted if i not in had and slots[i].is_full), None)
+        if full is not None:
+            return refuse(f"{full.skill.name} er full på denne vakten.")
+
+        # The order of the signups is the priority, so they are written again, keeping when the person first signed
+        # up for the vakt and what they said about their experience.
+        first = min(s.created_at for s in mine)
+        experience = next((s for s in mine if s.has_relevant_experience is not None), mine[0])
+        source = _signup_source(request)
+        ShiftSignup.objects.filter(pk__in=[s.pk for s in mine]).delete()
+        for place, slot_id in enumerate(wanted):
+            made = ShiftSignup.objects.create(
+                oppgave_slot=slots[slot_id],
+                user=user,
+                has_relevant_experience=experience.has_relevant_experience,
+                experience_notes=experience.experience_notes,
+            )
+            ShiftSignup.objects.filter(pk=made.pk).update(created_at=first + datetime.timedelta(microseconds=place))
+        for slot_id in had:
+            if slot_id not in wanted:
+                signup_log.record(user, had[slot_id].oppgave_slot, "withdraw", source)
+        for slot_id in wanted:
+            if slot_id not in had:
+                signup_log.record(user, slots[slot_id], "signup", source)
+        return Response({"slots": wanted})
 
     @action(detail=True, methods=["post", "delete"], url_path="cancel-request")
     @transaction.atomic
