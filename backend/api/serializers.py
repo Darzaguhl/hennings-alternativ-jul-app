@@ -23,7 +23,7 @@ from .models import (
     Skill,
     X1Signup,
 )
-from .placement import attended
+from .placement import taken_part
 from . import photos
 from .privacy import can_see, sees_everyone, sees_private_details
 from .staffing import table
@@ -80,7 +80,7 @@ class MeSerializer(UserSerializer):
     the broadly-shared contexts plain UserSerializer is embedded in.
 
     participation_years is derived, not stored: the events where the volunteer
-    was placed in an oppgave and turned up (see placement.attended). Lets the signup page's returning-volunteer
+    was placed in an oppgave and turned up (see placement.taken_part). Lets the signup page's returning-volunteer
     login show real history instead of a self-reported (and easily wrong)
     field."""
 
@@ -106,7 +106,7 @@ class MeSerializer(UserSerializer):
     def get_participation_years(self, obj):
         placements = getattr(obj, "taken_part", None)  # fetched for the whole list, see UserViewSet
         if placements is None:
-            placements = attended(obj.assignments.select_related("event"))
+            placements = taken_part(obj.assignments.select_related("event"))
         years = {a.event.year_label for a in placements}
         return sorted(years)
 

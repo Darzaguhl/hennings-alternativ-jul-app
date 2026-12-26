@@ -44,7 +44,7 @@ from . import incidents
 from . import wall
 from .push import valid_token
 from .staffing import NO_NEEDS, oppgave_counts, standing_by_shift, volunteer_counts
-from .placement import attended, board, overview, suggest
+from .placement import board, overview, suggest, taken_part
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
 from .standing import STATUS_NO_SHOW, attendance_records, compute_standings
@@ -897,8 +897,8 @@ def oppgave_history(request):
 
     The gap between signups and assigned is no-shows -- signing up doesn't
     mean showing up, so only placements the person turned up for count (see
-    placement.attended). fill_rate is assigned/signups; oversubscription_
-    factor is its inverse, i.e. roughly how many signups to accept per
+    placement.taken_part). An øvelse is left out altogether. fill_rate is
+    assigned/signups; oversubscription_factor is its inverse, i.e. roughly how many signups to accept per
     seat you actually want filled, based on history. Only meaningful once
     a few years of real data exist -- with one or two, it's a rough
     starting point, not a forecast."""
@@ -906,10 +906,10 @@ def oppgave_history(request):
     if not _runs_any_event(request.user):
         return Response({"detail": "Only an admin can view this."}, status=status.HTTP_403_FORBIDDEN)
 
-    slots = OppgaveSlot.objects.select_related("event", "skill").annotate(
+    slots = OppgaveSlot.objects.filter(event__is_rehearsal=False).select_related("event", "skill").annotate(
         signup_total=Count("signups", distinct=True),
         assigned_total=Count(
-            "assignments", filter=Q(assignments__in=attended(Assignment.objects.all())), distinct=True
+            "assignments", filter=Q(assignments__in=taken_part(Assignment.objects.all())), distinct=True
         ),
     )
 
@@ -974,7 +974,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             # For participation_years: all the placements at once, not one look-up per person.
             queryset = queryset.prefetch_related(
-                Prefetch("assignments", queryset=attended(Assignment.objects.select_related("event")), to_attr="taken_part")
+                Prefetch("assignments", queryset=taken_part(Assignment.objects.select_related("event")), to_attr="taken_part")
             )
         if self.action in ("list", "retrieve", "profile") and not sees_everyone(self.request):
             return queryset.filter(pk__in=visible_ids(self.request))
