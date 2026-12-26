@@ -83,6 +83,8 @@ export interface Schedule {
   planned?: PlannedEntry[];
   // The event asks volunteers to say themselves when they are at their station.
   station_checkin?: boolean;
+  // How many have signed up for each vakt (and how many it takes), or null when the event doesn't show it.
+  vakt_counts?: Record<string, { signed_up: number; needed: number | null }> | null;
 }
 
 

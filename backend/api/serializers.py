@@ -325,6 +325,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
+            "show_vakt_counts",
             "station_checkin",
             "checkin_code_rotates",
             "checkin_opens_before",
@@ -392,6 +393,8 @@ class PublicShiftSerializer(serializers.ModelSerializer):
 
     is_full = serializers.BooleanField(read_only=True)
     is_critical = serializers.BooleanField(read_only=True)
+    signed_up = serializers.SerializerMethodField()
+    needed = serializers.SerializerMethodField()
 
     class Meta:
         model = Shift
@@ -407,8 +410,21 @@ class PublicShiftSerializer(serializers.ModelSerializer):
             "is_critical",
             "is_full",
             "vakt_number",
+            "signed_up",
+            "needed",
         ]
         read_only_fields = fields
+
+    # Both null when the event doesn't show the numbers (see staffing.volunteer_counts).
+    def get_signed_up(self, obj):
+        return self._count(obj, "signed_up")
+
+    def get_needed(self, obj):
+        return self._count(obj, "needed")
+
+    def _count(self, obj, key):
+        counts = self.context.get("vakt_counts")
+        return None if counts is None else counts.get(obj.pk, {}).get(key, 0 if key == "signed_up" else None)
 
 
 class PublicShiftConflictSerializer(serializers.ModelSerializer):
@@ -430,7 +446,7 @@ class PublicOppgaveSlotSerializer(serializers.ModelSerializer):
     skill_name = serializers.CharField(source="skill.name", read_only=True)
     skill_summary = serializers.CharField(source="skill.summary", read_only=True)
     is_flexible = serializers.BooleanField(source="skill.is_flexible", read_only=True)
-    signup_count = serializers.IntegerField(read_only=True)
+    signup_count = serializers.SerializerMethodField()
     is_full = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -439,6 +455,9 @@ class PublicOppgaveSlotSerializer(serializers.ModelSerializer):
             "id", "shift", "skill", "skill_name", "skill_summary", "is_flexible", "capacity", "signup_count", "is_full",
         ]
         read_only_fields = fields
+
+    def get_signup_count(self, obj):
+        return None if self.context.get("vakt_counts") is None else obj.signup_count
 
 
 class PublicEventSerializer(serializers.ModelSerializer):

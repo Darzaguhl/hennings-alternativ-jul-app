@@ -136,6 +136,8 @@ export default function VakterScreen() {
                 // In the order of priority, as the server lists them.
                 const own = (schedule?.signups ?? []).filter((s) => s.shift === shift.id);
                 const expanded = open === shift.id;
+                const count = schedule.vakt_counts?.[shift.id];
+                const missing = count?.needed ? Math.max(count.needed - count.signed_up, 0) : 0;
                 return (
                   <Card key={shift.id}>
                     <TouchableOpacity
@@ -147,6 +149,12 @@ export default function VakterScreen() {
                       <View style={styles.shiftText}>
                         <Text style={text.strong}>{shift.title}</Text>
                         <Text style={text.muted}>{timeRange(shift.start_time, shift.end_time)}</Text>
+                        {count ? (
+                          <Text style={[text.muted, missing > 0 && styles.missing]}>
+                            {count.needed ? `${count.signed_up} av ${count.needed} påmeldt` : `${count.signed_up} påmeldt`}
+                            {missing > 0 && shift.date >= today ? ` · mangler ${missing}` : ""}
+                          </Text>
+                        ) : null}
                       </View>
                       <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={20} color={colors.ink400} />
                     </TouchableOpacity>
@@ -180,11 +188,13 @@ export default function VakterScreen() {
                           <View key={slot.id} style={styles.slot}>
                             <View style={styles.shiftText}>
                               <Text style={text.body}>{slot.skill_name}</Text>
-                              <Text style={text.muted}>
-                                {slot.capacity === null
-                                  ? `${slot.signup_count} påmeldt`
-                                  : `${slot.signup_count} av ${slot.capacity} påmeldt`}
-                              </Text>
+                              {schedule.vakt_counts === null ? null : (
+                                <Text style={text.muted}>
+                                  {slot.capacity === null
+                                    ? `${slot.signup_count} påmeldt`
+                                    : `${slot.signup_count} av ${slot.capacity} påmeldt`}
+                                </Text>
+                              )}
                             </View>
                             {past ? null : signedUp ? (
                               <Button
@@ -258,6 +268,7 @@ const styles = StyleSheet.create({
   shiftHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
   shiftText: { flex: 1, gap: 2 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  missing: { color: colors.red600, fontFamily: fonts.bodySemiBold },
   slot: {
     flexDirection: "row",
     alignItems: "center",

@@ -43,7 +43,7 @@ from .help import HelpError, send as send_help
 from . import incidents
 from . import wall
 from .push import valid_token
-from .staffing import NO_NEEDS, standing_by_shift
+from .staffing import NO_NEEDS, standing_by_shift, volunteer_counts
 from .placement import attended, board, overview, suggest
 from .privacy import sees_everyone, visible_ids
 from .profile import volunteer_profile
@@ -158,7 +158,8 @@ def public_event(request):
     )
     if not event:
         return Response({"detail": "No event configured yet."}, status=status.HTTP_404_NOT_FOUND)
-    return Response(PublicEventSerializer(event, context={"request": request}).data)
+    context = {"request": request, "vakt_counts": volunteer_counts(event)}
+    return Response(PublicEventSerializer(event, context=context).data)
 
 
 @api_view(["GET"])
@@ -1483,6 +1484,8 @@ class EventViewSet(viewsets.ModelViewSet):
                     if a.shift_id in arrived_on
                 ],
                 "station_checkin": event.station_checkin,
+                # How many have signed up for each vakt, or null when the event doesn't show it.
+                "vakt_counts": volunteer_counts(event),
                 # What they were told when the plan was published, for vakter still to come that they
                 # haven't checked in to. Not the live plan, which is a draft until it is published.
                 "planned": publishing.told(event, request.user, exclude_shifts=arrived_on),

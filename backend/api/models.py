@@ -235,6 +235,8 @@ class Event(models.Model):
     # Who gets a push when a hendelse is marked «haster» (keys from incidents.ALERT_GROUPS). Empty: nobody.
     incident_alert_to = models.JSONField(default=default_incident_alert_to, blank=True)
 
+    # Volunteers see how many have signed up for each vakt, so that the thin ones get filled.
+    show_vakt_counts = models.BooleanField(default=True)
     max_oppgaver_per_vakt = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
