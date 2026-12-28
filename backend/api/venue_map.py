@@ -20,10 +20,11 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from .decisions import approved_only
-from .models import Assignment, Event, MapItem, Membership, OppgaveSlot, ShiftSignup, VenueMap
+from .models import (
+    Assignment, Event, MapItem, Membership, OppgaveSlot, PublishedPlacement, ShiftSignup, Skill, VenueMap,
+)
 
 FLOORS = ("U", "1", "2", "3", "4")
-VAKTER = ("1A", "1B", "1C", "1D", "1E", "1F", *(str(n) for n in range(2, 17)))
 KINDS = ("places", "rooms")
 KEY = re.compile(r"[A-Za-z0-9_-]{1,40}")
 FILE_NAME = re.compile(r"[\w.-]+\.(?:js|html)")
@@ -92,13 +93,11 @@ def clean(kind, data):
     if kind == "rooms":
         item.update(w=_number(data.get("w"), 1, 60, 4), d=_number(data.get("d"), 1, 60, 4), name=_text(data.get("name"), 40))
         return item
-    vakter = data.get("vakter") if isinstance(data.get("vakter"), list) else []
     item.update(
         kind="lager" if data.get("kind") == "lager" else "vakt",
         name=_text(data.get("name"), 60),
-        oppgave=_text(data.get("oppgave"), 40),
+        oppgave=_text(data.get("oppgave"), 100),  # the oppgave's name
         antall=int(_number(data.get("antall"), 0, 99)),
-        vakter=[v for v in VAKTER if v in {str(x) for x in vakter}],
         note=_text(data.get("note"), 500),
     )
     return item
@@ -125,22 +124,24 @@ def available(event, user):
     return VenueMap.objects.exists() and may_see(event, user)
 
 
-def _code(title):
-    """«Vakt 1.A – …» is vakt 1A on the map."""
-    found = re.match(r"\s*Vakt\s+(\d+)\.?\s*([A-F])?\b", title or "")
-    code = f"{found.group(1)}{found.group(2) or ''}" if found else ""
-    return code if code in VAKTER else ""
+def oppgave_names(event):
+    """The arrangement's oppgaver, to choose from on the map. «Hva som helst» is not somewhere to stand."""
+    skills = Skill.objects.filter(oppgave_slots__event=event, is_flexible=False)
+    return list(skills.order_by("name").values_list("name", flat=True).distinct())
 
 
-def next_vakt_code(event, user):
-    today = timezone.localdate()
-    placed = Assignment.objects.filter(user=user, oppgave_slot__event=event, shift__date__gte=today)
-    signed = approved_only(ShiftSignup.objects.filter(user=user, event=event, shift__date__gte=today))
-    for rows in (placed, signed):
-        row = rows.select_related("shift").order_by("shift__date", "shift__start_time").first()
-        if row:
-            return _code(row.shift.title)
-    return ""
+def next_oppgave(event, user):
+    """The oppgave they have been told they are on at their next vakt. Planning is a draft until it is
+    published, so only what is published counts."""
+    placed = (
+        PublishedPlacement.objects.filter(
+            user=user, event=event, shift__date__gte=timezone.localdate(), oppgave_slot__isnull=False
+        )
+        .select_related("oppgave_slot__skill")
+        .order_by("shift__date", "shift__start_time")
+        .first()
+    )
+    return placed.oppgave_slot.skill.name if placed else ""
 
 
 def _script_json(value):
@@ -162,7 +163,11 @@ def event_map(request, event_id):
         return Response({"detail": "Kartet er ikke lastet opp ennå."}, status=status.HTTP_404_NOT_FOUND)
     can_edit = event.can_run(request.user) and request.query_params.get("les") != "1"
     leads = _leads(event, request.user)
-    data = {"places": [], "rooms": [], "canEdit": can_edit, "vakt": "" if can_edit else next_vakt_code(event, request.user)}
+    data = {
+        "places": [], "rooms": [], "canEdit": can_edit, "oppgaver": oppgave_names(event),
+        # What the map opens on for someone who only looks at it.
+        "oppgave": "" if can_edit else next_oppgave(event, request.user),
+    }
     for row in MapItem.objects.filter(event=event).order_by("pk"):
         if row.kind == "places" and row.data.get("kind") == "lager" and not leads:
             continue

@@ -7,7 +7,10 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Event, MapItem, Membership, OppgaveSlot, Shift, ShiftSignup, Skill, User, VaktDecision, VenueMap
+from .models import (
+    Assignment, Event, MapItem, Membership, OppgaveSlot, PublishedPlacement, Shift, ShiftSignup, Skill, User,
+    VaktDecision, VenueMap,
+)
 from .venue_map import MapError, build_page
 
 # A made-up two-room stand-in for the real map, which is not in the repository.
@@ -116,7 +119,7 @@ class VenueMapTests(APITestCase):
 
     def test_storage_is_for_those_who_lead(self):
         self.put_map(self.owner)
-        self.assertEqual(self.place("a1", kind="vakt", name="Døra", vakter=["1A"]).status_code, 200)
+        self.assertEqual(self.place("a1", kind="vakt", name="Døra", oppgave="Vertskap").status_code, 200)
         self.assertEqual(self.place("b2", kind="lager", name="Pynt").status_code, 200)
         self.assertEqual(len(self.data_in(self.client.get(self.url).data["html"])["places"]), 2)
 
@@ -125,7 +128,23 @@ class VenueMapTests(APITestCase):
         reply = self.client.get(self.url)
         data = self.data_in(reply.data["html"])
         self.assertEqual([p["name"] for p in data["places"]], ["Døra"])
-        self.assertEqual((data["canEdit"], data["vakt"], reply.data["can_edit"]), (False, "1A", False))
+        self.assertEqual((data["canEdit"], reply.data["can_edit"]), (False, False))
+        self.assertEqual(data["places"][0]["oppgave"], "Vertskap")
+
+    def test_it_offers_the_oppgaver_and_opens_on_the_published_one(self):
+        self.put_map(self.owner)
+        anything = Skill.objects.create(name="Hva som helst", is_flexible=True)
+        OppgaveSlot.objects.create(event=self.event, shift=self.shift, skill=anything)
+        Skill.objects.create(name="Finnes ikke i år")
+        volunteer = self.volunteer("godkjent")
+        Assignment.objects.create(user=volunteer, oppgave_slot=self.slot, shift=self.shift)
+        self.client.force_authenticate(volunteer)
+        data = self.data_in(self.client.get(self.url).data["html"])
+        self.assertEqual(data["oppgaver"], ["Vertskap"])
+        self.assertEqual(data["oppgave"], "")  # a draft placement is not told
+
+        PublishedPlacement.objects.create(event=self.event, shift=self.shift, user=volunteer, oppgave_slot=self.slot)
+        self.assertEqual(self.data_in(self.client.get(self.url).data["html"])["oppgave"], "Vertskap")
 
     def test_only_those_who_run_it_change_it(self):
         self.put_map(self.owner)
@@ -135,9 +154,10 @@ class VenueMapTests(APITestCase):
         leder = self.person("leder")
         self.role(leder, Membership.ROLE_LEDER)
         self.client.force_authenticate(leder)
-        self.assertEqual(self.place("a1", kind="vakt", antall="500", vakter=["1A", "99"]).status_code, 200)
+        self.assertEqual(self.place("a1", kind="vakt", antall="500", oppgave="Vertskap", vakter=["1A"]).status_code, 200)
         item = MapItem.objects.get()
-        self.assertEqual((item.data["antall"], item.data["vakter"]), (99, ["1A"]))
+        self.assertEqual((item.data["antall"], item.data["oppgave"]), (99, "Vertskap"))
+        self.assertNotIn("vakter", item.data)
         self.assertEqual(self.client.put(f"{self.url}folk/a1/", {}, format="json").status_code, 404)
         self.assertEqual(self.client.delete(f"{self.url}places/a1/").status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(MapItem.objects.exists())
