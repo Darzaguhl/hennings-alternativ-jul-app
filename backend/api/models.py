@@ -2184,3 +2184,25 @@ class DriveStop(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} {self.place}"
+
+
+class VenueMap(models.Model):
+    """The 3D map of the house as one page (see api/venue_map.py). There is one; uploading replaces it."""
+
+    page = models.TextField()
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+
+class MapItem(models.Model):
+    """A guard post, storage spot or room someone has put on the map for an arrangement."""
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="map_items")
+    kind = models.CharField(max_length=10)  # «places» or «rooms», as the map calls them
+    key = models.CharField(max_length=40)  # the map's own id for it
+    data = models.JSONField(default=dict)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("event", "kind", "key")

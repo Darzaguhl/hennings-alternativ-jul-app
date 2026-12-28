@@ -93,6 +93,9 @@ export interface Schedule {
   date: string;
   // Practical information every volunteer should know, one point per line.
   volunteer_info?: string;
+  // Whether there is a map of the house this person may see, and where the film for volunteers is.
+  map?: boolean;
+  video_url?: string;
   // The vakt a check-in is for right now, and when it was done (attendance is
   // per vakt).
   current_shift: { id: number; title: string } | null;

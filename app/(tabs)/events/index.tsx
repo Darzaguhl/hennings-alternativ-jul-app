@@ -1,4 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import CheckinSection from "../../../components/CheckinSection";
@@ -244,6 +245,22 @@ export default function TodayScreen() {
               ))}
             </Card>
           )}
+
+          {schedule.video_url ? (
+            <Card>
+              <Text style={text.label}>FØR DIN FØRSTE VAKT</Text>
+              <Text style={text.muted}>Film: hva du kan forvente som frivillig.</Text>
+              <Button label="Se filmen" variant="secondary" onPress={() => WebBrowser.openBrowserAsync(schedule.video_url!)} />
+            </Card>
+          ) : null}
+
+          {schedule.map ? (
+            <Card>
+              <Text style={text.label}>KART OVER HUSET</Text>
+              <Text style={text.muted}>Se hvor ting er, og hvor vaktpostene står.</Text>
+              <Button label="Vis kartet" variant="secondary" onPress={() => router.push("/kart")} />
+            </Card>
+          ) : null}
 
           {schedule.volunteer_info?.trim() ? (
             <Card>
