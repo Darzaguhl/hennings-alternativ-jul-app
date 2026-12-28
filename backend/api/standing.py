@@ -64,7 +64,7 @@ def _closed_and_open(event_ids, today, now):
     return closed, still_open
 
 
-def attendance_records(event_ids, today=None, now=None):
+def attendance_records(event_ids, today=None, now=None, user=None):
     """One record per (vakt, person) who signed up for it, was placed on it or
     checked in to it, with a status:
 
@@ -75,16 +75,17 @@ def attendance_records(event_ids, today=None, now=None):
       upcoming  -- signed up for today or later and not (yet) checked in
 
     Someone who turned up on a day with no vakt to put them on has one record
-    with shift None. Shared by standing and the attendance views so they can
+    with shift None. With `user`, only that person's records are read. Shared by standing and the attendance views so they can
     never disagree about who was absent."""
 
     today = today or timezone.localdate()
     event_ids = list(event_ids)
     closed, still_open = _closed_and_open(event_ids, today, now or timezone.localtime())
+    only = {} if user is None else {"user": user}
 
     excuses = {
         (event_id, user_id, date, shift_id): note
-        for event_id, user_id, date, shift_id, note in AbsenceExcuse.objects.filter(event_id__in=event_ids).values_list(
+        for event_id, user_id, date, shift_id, note in AbsenceExcuse.objects.filter(event_id__in=event_ids, **only).values_list(
             "event_id", "user_id", "date", "shift_id", "note"
         )
     }
@@ -99,14 +100,14 @@ def attendance_records(event_ids, today=None, now=None):
 
     fields = ("event_id", "user_id", "date", "shift_id", "shift__title")
     for event_id, user_id, date, shift_id, title, skill in approved_only(
-        ShiftSignup.objects.filter(event_id__in=event_ids)
+        ShiftSignup.objects.filter(event_id__in=event_ids, **only)
     ).values_list(*fields, "oppgave_slot__skill__name"):
         entry(event_id, date, shift_id, user_id, title)["oppgaver"].add(skill)
     for event_id, user_id, date, shift_id, title, skill in Assignment.objects.filter(
-        event_id__in=event_ids
+        event_id__in=event_ids, **only
     ).values_list(*fields, "oppgave_slot__skill__name"):
         entry(event_id, date, shift_id, user_id, title)["assigned"] = skill
-    for event_id, user_id, date, shift_id, title in EventCheckIn.objects.filter(event_id__in=event_ids).values_list(
+    for event_id, user_id, date, shift_id, title in EventCheckIn.objects.filter(event_id__in=event_ids, **only).values_list(
         *fields
     ):
         entry(event_id, date, shift_id, user_id, title)["checked_in"] = True

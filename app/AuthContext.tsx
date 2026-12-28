@@ -47,6 +47,7 @@ interface AuthUser {
   email: string;
   first_name: string;
   last_name: string;
+  photo?: string | null;
 }
 
 // Whether the Azure sign-in (Google, Apple, Meta, e-mail code) is switched on,

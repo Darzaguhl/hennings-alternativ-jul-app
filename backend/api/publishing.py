@@ -141,7 +141,9 @@ def publish(event, by):
             removed_count=len(removed),
             recipients=len(messages),
         )
+        app_links = [(name, url) for name, url in (("iPhone", event.app_ios_url), ("Android", event.app_android_url)) if url]
         for m in messages:
+            m["app_links"] = app_links
             m["link"] = plan_link.issue(event, m["user"]) if m["to"] else None
             push.notify([m["user"]], "Oppdatering i planen din", m["push_body"], {"type": "placement"})
         transaction.on_commit(lambda: threading.Thread(target=_send, args=(publication.pk, messages), daemon=True).start())
@@ -158,7 +160,10 @@ def _send(publication_id, messages):
     try:
         sent = send_placement_emails(
             [
-                {"to": m["to"], "first_name": m["first_name"], "lines": m["lines"], "kinds": m["kinds"], "link": m.get("link")}
+                {
+                    "to": m["to"], "first_name": m["first_name"], "lines": m["lines"], "kinds": m["kinds"],
+                    "link": m.get("link"), "app_links": m.get("app_links"),
+                }
                 for m in messages
                 if m["to"]
             ]

@@ -3,11 +3,13 @@ import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import CheckinSection from "../../../components/CheckinSection";
 import PlacementFeedback from "../../../components/PlacementFeedback";
+import VaktDetails from "../../../components/VaktDetails";
+import VolunteerCard, { CardVakt } from "../../../components/VolunteerCard";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
 import { theme } from "../../../constants/theme";
 import { useEvent } from "../../../utils/EventContext";
 import { dayLabel, errorMessage, timeRange, todayIso } from "../../../utils/format";
-import type { Schedule, ScheduleEntry } from "../../../utils/types";
+import type { History, Schedule, ScheduleEntry } from "../../../utils/types";
 import { useAuth } from "../../AuthContext";
 
 // The viewer's signups, one group per vakt, in time order.
@@ -20,8 +22,10 @@ const byShift = (entries: ScheduleEntry[]) => {
 };
 
 export default function TodayScreen() {
-  const { apiFetch } = useAuth();
-  const { event, loading, error, reload } = useEvent();
+  const { apiFetch, currentUser } = useAuth();
+  const { event, loading, error, reload, isLeader } = useEvent();
+  const [history, setHistory] = useState<History | null>(null);
+  const [showCard, setShowCard] = useState(false);
   const router = useRouter();
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -37,6 +41,9 @@ export default function TodayScreen() {
       setSchedule(await response.json());
       setScheduleError(null);
       setUpdatedAt(new Date());
+      // A nicety: the screen works without it.
+      const past = await apiFetch("/api/users/me/history/").catch(() => null);
+      if (past?.ok) setHistory(await past.json());
     } catch (err) {
       console.error("Error loading the schedule", err);
       setScheduleError("Kunne ikke laste vaktene dine. Dra ned for å prøve igjen.");
@@ -82,6 +89,28 @@ export default function TodayScreen() {
   const assignedToday = schedule?.assignments.filter((a) => a.date === today) ?? [];
   const upcoming = byShift(schedule?.signups.filter((s) => s.date >= today) ?? []);
   const [next, ...later] = upcoming;
+
+  // What the volunteer card says: the oppgave given today, else what they are placed on or signed up for next.
+  const given = assignedToday[0];
+  const placedNext = schedule?.planned?.[0];
+  const cardVakt: CardVakt | null = given
+    ? {
+        label: "I DAG",
+        oppgave: given.skill_name,
+        detail: `${given.shift_title} · ${timeRange(given.start_time, given.end_time)}`,
+        color: given.color,
+      }
+    : placedNext
+      ? {
+          label: "NESTE VAKT",
+          oppgave: placedNext.skill_name,
+          detail: `${placedNext.shift_title} · ${dayLabel(placedNext.date)}`,
+          color: placedNext.color,
+        }
+      : next
+        ? { label: "NESTE VAKT", oppgave: next[0].shift_title, detail: dayLabel(next[0].date) }
+        : null;
+  const earned = history?.achievements.filter((a) => a.earned_on).length ?? 0;
 
   return (
     <Screen title="I dag" subtitle={dayLabel(today)} onRefresh={refresh} updatedAt={updatedAt}>
@@ -134,6 +163,13 @@ export default function TodayScreen() {
                   )}
                 </View>
               ) : null}
+              <VaktDetails
+                color={a.color}
+                mealStart={a.meal_start}
+                mealEnd={a.meal_end}
+                mealNote={a.meal_note}
+                instructions={a.instructions}
+              />
               {stationError ? <Text style={text.error}>{stationError}</Text> : null}
             </Card>
           ))}
@@ -159,6 +195,13 @@ export default function TodayScreen() {
                     Innsjekk åpner {p.checkin_opens.slice(0, 5)}
                     {p.checkin_closes ? ` og stenger ${p.checkin_closes.slice(0, 5)}` : ""}
                   </Text>
+                  <VaktDetails
+                    color={p.color}
+                    mealStart={p.meal_start}
+                    mealEnd={p.meal_end}
+                    mealNote={p.meal_note}
+                    instructions={p.instructions}
+                  />
                   <PlacementFeedback eventId={event.id} shift={p.shift} />
                 </View>
               ))}
@@ -178,6 +221,7 @@ export default function TodayScreen() {
                 ))}
                 {next[0].approval === "waiting" && <Badge tone="warning" label="Venter på godkjenning" />}
               </View>
+              <VaktDetails mealStart={next[0].meal_start} mealEnd={next[0].meal_end} mealNote={next[0].meal_note} />
             </Card>
           ) : (
             <EmptyState icon="calendar-outline" title="Ingen vakter ennå" text="Meld deg på vakter og oppgaver under Vakter.">
@@ -200,6 +244,41 @@ export default function TodayScreen() {
               ))}
             </Card>
           )}
+
+          {schedule.volunteer_info?.trim() ? (
+            <Card>
+              <Text style={text.label}>PRAKTISK INFORMASJON</Text>
+              <Text style={text.body}>{schedule.volunteer_info.trim()}</Text>
+            </Card>
+          ) : null}
+
+          <Card>
+            <Text style={text.label}>FRIVILLIGKORTET</Text>
+            <Text style={text.muted}>Navnet ditt, oppgaven og fargen på navneskiltet.</Text>
+            <Button label="Vis kortet" variant="secondary" onPress={() => setShowCard(true)} />
+          </Card>
+          <VolunteerCard
+            visible={showCard}
+            onClose={() => setShowCard(false)}
+            user={currentUser}
+            role={isLeader ? "Oppgaveleder" : "Frivillig"}
+            eventTitle={event.title}
+            vakt={cardVakt}
+          />
+
+          {history ? (
+            <Card>
+              <Text style={text.label}>JULENE DINE</Text>
+              <Text style={text.muted}>
+                {history.totals.vakter
+                  ? `${history.totals.vakter} ${history.totals.vakter === 1 ? "vakt" : "vakter"} over ${history.totals.juler} ${history.totals.juler === 1 ? "jul" : "juler"}${
+                      history.achievements_on ? ` · ${earned} ${earned === 1 ? "prestasjon" : "prestasjoner"}` : ""
+                    }`
+                  : "Vaktene du møter på samles her."}
+              </Text>
+              <Button label="Se julene dine" variant="secondary" onPress={() => router.push("/historie")} />
+            </Card>
+          ) : null}
 
           <Card>
             <Text style={text.label}>LAGER</Text>

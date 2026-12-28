@@ -50,6 +50,7 @@ function TabBar() {
       />
       {/* Reached from the initials and from links, not from the bar. */}
       <Tabs.Screen name="profile" options={{ href: null }} />
+      <Tabs.Screen name="historie" options={{ href: null }} />
       <Tabs.Screen name="lager" options={{ href: null }} />
     </Tabs>
   );
