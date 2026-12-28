@@ -257,7 +257,7 @@ export default function TodayScreen() {
           {schedule.map ? (
             <Card>
               <Text style={text.label}>KART OVER HUSET</Text>
-              <Text style={text.muted}>Se hvor ting er, og hvor vaktpostene står.</Text>
+              <Text style={text.muted}>Se hvor ting er, og hvor oppgavene er.</Text>
               <Button label="Vis kartet" variant="secondary" onPress={() => router.push("/kart")} />
             </Card>
           ) : null}
