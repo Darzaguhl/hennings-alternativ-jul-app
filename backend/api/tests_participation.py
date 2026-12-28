@@ -6,7 +6,7 @@ import datetime
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from .models import AbsenceExcuse, Assignment, Event, EventCheckIn, Membership, Shift, User
+from .models import Assignment, EventCheckIn, Shift, User
 from .placement import attended, taken_part
 from .tests import make_event, make_slot
 
@@ -24,8 +24,7 @@ class ParticipationBase(APITestCase):
         )
 
     def event(self, title, **extra):
-        event = make_event(title=title, created_by=self.admin, **{"is_active": False, **extra})
-        return event
+        return make_event(title=title, created_by=self.admin, **{"is_active": False, **extra})
 
     def vakt(self, event, title="Vakt", days=-365):
         return Shift.objects.create(
@@ -81,32 +80,15 @@ class NoShowTests(ParticipationBase):
         self.assertEqual(people["Ola"]["last"], "Kjøkken")
 
 
-class NoCheckInDataTests(ParticipationBase):
-    """With nobody checked in to a vakt there is nothing to say who was missing."""
+class NoCheckInTests(ParticipationBase):
+    """A placement alone is never enough, however old it is or whether check-in was run at all."""
 
-    def test_an_old_vakt_without_any_check_in_counts_the_placements(self):
-        then = self.vakt(self.event("Jul før innsjekk"))
+    def test_an_old_vakt_where_nobody_checked_in_counts_for_nobody(self):
+        then = self.vakt(self.event("Jul uten innsjekk"))
         self.place(self.kari, make_slot(then))
-        self.assertEqual(self.years(self.kari), ["Jul før innsjekk"])
+        self.assertEqual(self.years(self.kari), [])
 
-    def test_it_is_judged_vakt_by_vakt(self):
-        old = self.event("Halv innsjekk")
-        run, not_run = self.vakt(old, "Med innsjekk"), self.vakt(old, "Uten innsjekk", days=-364)
-        slot = make_slot(run)
-        self.place(self.kari, slot)
-        self.place(self.ola, slot)
-        self.arrive(self.ola, run)
-        self.place(self.kari, make_slot(not_run))
-        self.assertEqual([a.shift for a in attended(Assignment.objects.filter(user=self.kari))], [not_run])
-
-    def test_excusing_everyone_because_check_in_was_not_run_takes_nothing_away(self):
-        old = self.event("Jul uten innsjekk")
-        then = self.vakt(old)
-        self.place(self.kari, make_slot(then))
-        AbsenceExcuse.objects.create(event=old, user=self.kari, shift=then, date=then.date, excused_by=self.admin)
-        self.assertEqual(self.years(self.kari), ["Jul uten innsjekk"])
-
-    def test_the_active_arrangement_still_needs_a_check_in(self):
+    def test_the_active_arrangement_needs_a_check_in(self):
         then = self.vakt(self.event("I år", is_active=True), days=-1)
         self.place(self.kari, make_slot(then))
         self.assertEqual(self.years(self.kari), [])
@@ -118,16 +100,10 @@ class NotYetHappenedTests(ParticipationBase):
     def setUp(self):
         super().setUp()
         self.next = self.event("Neste jul")
-        self.later = self.vakt(self.next, days=300)
-        self.place(self.kari, make_slot(self.later, skill_name="Kjøkken"))
+        later = self.vakt(self.next, days=300)
+        self.place(self.kari, make_slot(later, skill_name="Kjøkken"))
 
     def test_a_placement_on_a_coming_vakt_is_not_participation(self):
-        self.assertEqual(self.years(self.kari), [])
-
-    def test_nor_is_one_on_todays_vakt(self):
-        self.later.date = self.today
-        self.later.save()
-        Assignment.objects.get(user=self.kari).save()  # the placement's date follows the vakt
         self.assertEqual(self.years(self.kari), [])
 
     def test_the_volunteer_does_not_see_the_unpublished_plan_in_their_profile(self):

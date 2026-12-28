@@ -6,8 +6,7 @@ A placement is an Assignment. It can now exist before anyone has arrived, so
 
 from collections import Counter
 
-from django.db.models import Exists, OuterRef, Q
-from django.utils import timezone
+from django.db.models import Exists, OuterRef
 
 from .decisions import approved_only
 from .choices import in_priority_order
@@ -19,21 +18,9 @@ from .staffing import NO_NEEDS, RANK, needs, standing_by_shift, status, table
 
 
 def attended(assignments):
-    """Placements where the person was there: they checked in to that vakt.
-
-    One exception, for older arrangements: on a past vakt of an inactive event
-    where nobody at all is checked in, there is nothing to say who was missing,
-    so the placement counts. An excused absence does not change that, since
-    excusing everyone is how admins say check-in wasn't run.
-
-    An inactive event can also be next year's being planned, or an øvelse;
-    neither gets the exception."""
+    """Placements where the person was there: they checked in to that vakt."""
     checked_in = EventCheckIn.objects.filter(user=OuterRef("user"), shift=OuterRef("shift"))
-    check_in_used = EventCheckIn.objects.filter(shift=OuterRef("shift"))
-    unrecorded = Q(event__is_active=False, event__is_rehearsal=False, date__lt=timezone.localdate()) & ~Q(
-        Exists(check_in_used)
-    )
-    return assignments.filter(Q(Exists(checked_in)) | unrecorded)
+    return assignments.filter(Exists(checked_in))
 
 
 def taken_part(assignments):
