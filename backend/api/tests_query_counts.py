@@ -3,7 +3,7 @@ import datetime
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from .models import Assignment, Event, Shift, ShiftSignup, User
+from .models import Assignment, Event, EventCheckIn, Shift, ShiftSignup, User
 from .tests import make_slot
 from .tests_planning import PlanningBase
 
@@ -79,6 +79,7 @@ class FewQueriesTests(PlanningBase):
             start_time=datetime.time(10), end_time=datetime.time(14),
         )
         Assignment.objects.create(oppgave_slot=make_slot(then, skill_name="Kjøkken", capacity=2), user=self.kari)
+        EventCheckIn.objects.create(user=self.kari, shift=then)
         Assignment.objects.create(oppgave_slot=self.kitchen, user=self.kari)  # this year, not checked in yet
         people, _ = self.queries("/api/users/", self.admin)
         kari = next(p for p in people if p["id"] == self.kari.id)
