@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework import routers
 from rest_framework_simplejwt.views import TokenRefreshView
 
+from .venue_map import event_map, map_item, venue_map
 from .artist_views import (
     ArtistApplicationViewSet, ArtistContactViewSet, ArtistNoteViewSet, ArtistViewSet, artist_application,
 )
@@ -122,5 +123,8 @@ urlpatterns = [
     path('inventory/identify/', identify_inventory_photo, name='inventory-identify'),
 
     # DRF router endpoints
+    path('events/<int:event_id>/map/', event_map, name='event-map'),
+    path('events/<int:event_id>/map/<str:kind>/<str:key>/', map_item, name='event-map-item'),
+    path('venue-map/', venue_map, name='venue-map'),
     path('', include(router.urls)),  # this exposes /users/, /events/, /shifts/, /skills/, /qrcodes/
 ]

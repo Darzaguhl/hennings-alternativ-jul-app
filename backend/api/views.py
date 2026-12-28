@@ -1,6 +1,7 @@
 import datetime
 import time
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Prefetch, Q, Sum
@@ -27,6 +28,7 @@ from . import matserv
 from . import rehearsal as rehearsal_module
 from . import feedback as feedback_module
 from . import history as history_module
+from . import venue_map
 from . import hotel as hotel_rooms
 from . import signup_log
 from . import drives
@@ -1472,6 +1474,9 @@ class EventViewSet(viewsets.ModelViewSet):
             {
                 "date": today,
                 "volunteer_info": event.volunteer_info,
+                "map": venue_map.available(event, request.user),
+                # The film for volunteers is a file on the website, so the app plays the same one.
+                "video_url": f"{settings.WEBSITE_URL.rstrip('/')}/video/frivillig.mp4",
                 "current_shift": {"id": current.pk, "title": current.title} if current else None,
                 "checked_in_at": arrival.checked_in_at if arrival else None,
                 "signups": [

@@ -143,6 +143,17 @@ stateDiagram-v2
 
 One open order per station and dish; asking again marks it urgent.
 
+### The map of the house
+
+The 3D map is one self-contained page, uploaded by an eier in the dashboard and kept in the database. It is
+**never committed**: the repositories are public. The API adds what has been placed for the arrangement and
+hands the page only to those who lead or run it, and to volunteers with an approved vakt; storage spots
+are left out for volunteers. It is shown in a sandboxed frame or a web view, which gets no login: the
+dashboard saves what the page says was changed.
+
+The film for new volunteers is an ordinary file on the website (`video/frivillig.mp4`); the app plays the
+same one.
+
 ### Øvelse (practice)
 
 A practice event filled with invented volunteers, for rehearsing the dashboard and tablets. It cannot be
@@ -177,5 +188,6 @@ is not there yet.
 | Publishing | `backend/api/publishing.py` |
 | Check-in | `backend/api/checkin.py`, `checkin_code.py` |
 | MatServ | `backend/api/matserv.py` |
+| Map of the house | `backend/api/venue_map.py` |
 | Dashboard requests and login | `src/api/client.ts` (dashboard repository) |
 | Signup form | `js/signup.js` (website repository) |
