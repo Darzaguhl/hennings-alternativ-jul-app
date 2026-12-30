@@ -214,8 +214,11 @@ def round_nice(quantity):
 
 
 def line_base_quantity(line):
-    """The amount a past line was really about: what was confirmed, else what
-    we asked for, else what arrived."""
+    """The amount a past line was really about: what arrived, else what was
+    confirmed, else what we asked for. Nothing arriving says nothing about how
+    much is needed, so a zero only counts when there is no other figure."""
+    if line.quantity_received:
+        return line.quantity_received
     for value in (line.quantity_confirmed, line.quantity_requested, line.quantity_received):
         if value is not None:
             return value
@@ -238,6 +241,11 @@ def suggest_for_line(line, guest_ratio=None):
 
     reasons = []
     quantity = base
+    # When what came differs from what was agreed, say so: the planner knows whether that was enough.
+    agreed, how = (line.quantity_confirmed, "bekreftet") if line.quantity_confirmed is not None else (line.quantity_requested, "ønsket")
+    if line.quantity_received and agreed is not None and line.quantity_received != agreed:
+        came, of = (f"{q.normalize():f}".replace(".", ",") for q in (line.quantity_received, agreed))
+        reasons.append(f"Det kom {f'{came} {line.unit}'.strip()} av {of} {how}")
     outcome = line.outcome
     if outcome in OUTCOME_FACTORS:
         factor, reason = OUTCOME_FACTORS[outcome]

@@ -4389,12 +4389,32 @@ class CrmSuggestionTests(TestCase):
         guessed = self._suggest(name="B", quantity_confirmed=10, unit="kg", outcome="right", outcome_source="imported")
         self.assertEqual((manual.confidence, guessed.confidence), ("high", "medium"))
 
-    def test_base_falls_back_from_confirmed_to_requested_to_received(self):
+    def test_base_is_what_arrived_when_that_is_recorded(self):
+        s = self._suggest(quantity_requested=250, quantity_confirmed=200, quantity_received=80, unit="kg")
+        self.assertEqual((s.basis_quantity, s.quantity), (_dec(80), _dec(80)))
+        self.assertIn("Det kom 80 kg av 200 bekreftet", s.reasons)
+
+    def test_what_arrived_is_compared_with_the_request_when_nothing_was_confirmed(self):
+        s = self._suggest(quantity_requested=50, quantity_received=60, unit="kg")
+        self.assertIn("Det kom 60 kg av 50 ønsket", s.reasons)
+
+    def test_a_part_amount_is_written_with_a_comma(self):
+        s = self._suggest(quantity_requested=50, quantity_received=_dec("12.5"))
+        self.assertIn("Det kom 12,5 av 50 ønsket", s.reasons)
+
+    def test_nothing_arriving_does_not_suggest_asking_for_nothing(self):
+        s = self._suggest(quantity_confirmed=200, quantity_received=0, unit="kg")
+        self.assertEqual((s.basis_quantity, s.quantity), (_dec(200), _dec(200)))
+        self.assertFalse([r for r in s.reasons if r.startswith("Det kom")])
+
+    def test_the_outcome_is_judged_on_what_arrived(self):
+        s = self._suggest(quantity_confirmed=200, quantity_received=100, unit="kg", outcome="ran_out")
+        self.assertEqual((s.quantity, s.action), (_dec(120), "increase"))  # 100 + 15 %, rounded
+
+    def test_without_an_arrived_amount_the_confirmed_then_the_requested_is_used(self):
         self.assertEqual(self._suggest(name="A", quantity_requested=40, unit="kg").basis_quantity, _dec(40))
-        self.assertEqual(self._suggest(name="B", quantity_received=30, unit="kg").basis_quantity, _dec(30))
-        self.assertEqual(
-            self._suggest(name="C", quantity_confirmed=50, quantity_requested=40, unit="kg").basis_quantity, _dec(50)
-        )
+        self.assertEqual(self._suggest(name="B", quantity_requested=40, quantity_confirmed=35, unit="kg").basis_quantity, _dec(35))
+        self.assertEqual(self._suggest(name="C", quantity_received=30, unit="kg").basis_quantity, _dec(30))
 
     def test_drop_note_and_cancelled_lines_are_suggested_dropped(self):
         note = self._suggest(name="A", quantity_confirmed=50, unit="kg", next_year_note="Dropp sennep, ble ikke brukt")
