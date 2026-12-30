@@ -23,9 +23,12 @@ Related repos (not in this checkout):
 
 ## Stack
 
-- **App**: Expo SDK 54 (React Native 0.81, React 19), TypeScript, file-based
+- **App**: Expo SDK 58 (React Native 0.88, React 19), TypeScript, file-based
   routing via `expo-router`. No web-only bundler config beyond Expo's
   defaults (no custom `metro.config.js`/`babel.config.js`/`eas.json`).
+  Needs Node 22.13+, 24.3+ or 26 (not 23 or 25). Expo Go from the stores runs
+  only the newest SDK, so staying current matters; on an iPhone it also needs
+  `npx expo login` with the same account as the phone.
 - **Backend**: Django 5.2 + Django REST Framework + `djangorestframework-simplejwt`
   (JWT auth), `django-cors-headers`, SQLite locally / Postgres in production
   via `dj-database-url` + `DATABASE_URL`, Resend for transactional email,
@@ -49,11 +52,9 @@ There is no app-level automated test suite (no Jest config, no `test`
 script) — verification is manual, via the simulator/device or `expo start
 --web`.
 
-`npm run lint` currently reports 3 pre-existing problems (1 error in
-`components/CheckinSection.tsx`, 2 unused-var warnings in
-`app/(tabs)/events/index.tsx` and `app/set-password.tsx`) on a clean
-checkout. Don't assume you introduced these — only treat lint output as a
-regression if it's new relative to `git diff`.
+`npm run lint` reports no errors, only warnings (mostly
+`react-hooks/set-state-in-effect`, set to warn in `eslint.config.js`). Treat a
+new error, or a warning on lines you changed, as a regression.
 
 ### Backend (`backend/`)
 

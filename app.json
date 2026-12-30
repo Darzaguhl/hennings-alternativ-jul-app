@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": "henningsalternativjul",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true
     },
@@ -15,8 +14,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
-      },
-      "edgeToEdgeEnabled": true
+      }
     },
     "web": {
       "bundler": "metro",
@@ -34,7 +32,6 @@
           "backgroundColor": "#1b4332"
         }
       ],
-      "expo-barcode-scanner",
       "expo-font",
       "expo-web-browser",
       "expo-secure-store",
@@ -42,7 +39,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Appen bruker Face ID for å låse opp innsjekkingskoden."
+          "faceIDPermission": "Appen bruker Face ID for \u00e5 l\u00e5se opp innsjekkingskoden."
         }
       ]
     ],

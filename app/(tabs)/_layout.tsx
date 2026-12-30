@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs, useRouter } from "expo-router";
 import React, { useEffect } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, ColorValue, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
 import { EventProvider, useEvent } from "../../utils/EventContext";
@@ -11,8 +11,9 @@ import { useAuth } from "../AuthContext";
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
 const icon = (name: IconName, focusedName: IconName) =>
-  function TabIcon({ color, focused }: { color: string; focused: boolean }) {
-    return <Ionicons name={focused ? focusedName : name} size={24} color={color} />;
+  function TabIcon({ color, focused }: { color: ColorValue; focused: boolean }) {
+    // The tints below are plain hex strings.
+    return <Ionicons name={focused ? focusedName : name} size={24} color={color as string} />;
   };
 
 function TabBar() {
@@ -22,7 +23,6 @@ function TabBar() {
 
   return (
     <Tabs
-      initialRouteName="events/index"
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: theme.primary,
