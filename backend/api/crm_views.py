@@ -102,6 +102,27 @@ class DonorViewSet(viewsets.ModelViewSet):
         total per year (what arrived, and what it is worth)."""
         return Response(donor_history(self.get_object()))
 
+    @action(detail=True, methods=["post"], url_path="thank")
+    def thank(self, request, pk=None):
+        """POST {year}: one thank-you for everything this donor gave that year. Marks each line that arrived and was
+        not yet thanked, and counts as contact with the donor. Answers with what it changed, so it can be undone."""
+        donor = self.get_object()
+        year = _year_param(request)
+        today = timezone.localdate()
+        with transaction.atomic():
+            lines = PlanLine.objects.select_for_update().filter(
+                donor=donor, year=year, status=PlanLine.STATUS_DELIVERED, thanked_on__isnull=True
+            )
+            thanked = list(lines.values_list("id", flat=True))
+            previous = donor.last_contacted_on
+            if thanked:
+                # .update() does not touch auto_now fields by itself.
+                PlanLine.objects.filter(id__in=thanked).update(thanked_on=today, updated_at=timezone.now())
+                if previous is None or previous < today:
+                    donor.last_contacted_on = today
+                    donor.save(update_fields=["last_contacted_on"])
+        return Response({"thanked": thanked, "previous_last_contacted_on": previous})
+
     @action(detail=True, methods=["post"], url_path="merge")
     def merge(self, request, pk=None):
         """POST {into: <donor id>}: fold this donor into another -- for the
