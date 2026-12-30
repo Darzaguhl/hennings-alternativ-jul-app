@@ -25,11 +25,16 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" /> {/* Splash */}
-        <Stack.Screen name="login" /> {/* Login */}
-        <Stack.Screen name="set-password" /> {/* First-time / lost password setup */}
-        <Stack.Screen name="complete-profile" /> {/* After a first social sign-in */}
-        <Stack.Screen name="(tabs)" /> {/* Main app (events, groups, etc.) */}
+        {/* Splash */}
+        <Stack.Screen name="index" />
+        {/* Login */}
+        <Stack.Screen name="login" />
+        {/* First-time / lost password setup */}
+        <Stack.Screen name="set-password" />
+        {/* After a first social sign-in */}
+        <Stack.Screen name="complete-profile" />
+        {/* Main app (events, groups, etc.) */}
+        <Stack.Screen name="(tabs)" />
       </Stack>
     </AuthProvider>
   );
