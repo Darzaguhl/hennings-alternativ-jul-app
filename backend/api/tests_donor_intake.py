@@ -1,11 +1,16 @@
 """The public donation form and the mail feed into the donor inbox."""
+import datetime
 from unittest import mock
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
+from . import donor_inbox
 from .ai import AIError
+from .ai.tasks import SortDonorMessage
+from .crm_serializers import DonorMessageSerializer
 from .models import Donor, DonorContact, DonorMessage, Event, Membership, User
 
 TOKEN = "a-long-random-test-token-0123456789"
@@ -188,3 +193,98 @@ class SentMailTests(TestCase):
                                      format="json", HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
         message = DonorMessage.objects.get()
         self.assertEqual((reply.status_code, message.direction, message.status, message.donor), (201, "in", "new", self.donor))
+
+
+@override_settings(DONOR_INBOX_INGEST_TOKEN=TOKEN, DONOR_INBOX_OWN_DOMAINS=["alternativjul.no"],
+                   DONOR_INBOX_SHARED_MAILBOXES=["post@alternativjul.no"])
+class SeveralMailboxesTests(TestCase):
+    """More than one mailbox fed in: what an answer changes, what is left out of a person's own mail, and what the
+    AI gets to read."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        Event.objects.create(title="Jul", is_active=True)
+        self.donor = Donor.objects.create(name="Mat AS", last_contacted_on=datetime.date(2026, 11, 1))
+        DonorContact.objects.create(donor=self.donor, email="kari@matas.no", name="Kari")
+        self.admin = User.objects.create_user(username="ola", email="ola@alternativjul.no", first_name="Ola", last_name="Nord")
+
+    def feed(self, message_id, **mail):
+        mail = {"message_id": message_id, "from_email": "kari@matas.no", "subject": "Poteter", "body": "Vi kan gi 200 kg.",
+                "mailbox": "post@alternativjul.no", "received_at": "2026-12-18T10:00:00+01:00", **mail}
+        with mock.patch("api.donor_inbox.threading.Thread"):
+            return self.client.post("/api/crm/inbox/ingest/", mail, format="json", HTTP_AUTHORIZATION=f"Bearer {TOKEN}")
+
+    def reply(self, message_id="S1", **mail):
+        return self.feed(message_id, **{"direction": "out", "from_email": "ola@alternativjul.no", "to_email": "kari@matas.no",
+                                        "subject": "SV: Poteter", "body": "Takk! Passer torsdag?",
+                                        "mailbox": "ola@alternativjul.no", "received_at": "2026-12-19T09:00:00+01:00", **mail})
+
+    def first(self):
+        return DonorMessage.objects.get(external_id="IN1")
+
+    def test_an_answer_marks_the_mail_done_says_who_and_moves_the_contact_date(self):
+        self.feed("IN1")
+        self.reply()
+        message = self.first()
+        self.assertEqual((message.status, message.answered_from), ("handled", "ola@alternativjul.no"))
+        self.assertEqual(message.answered_at.date(), datetime.date(2026, 12, 19))
+        self.donor.refresh_from_db()
+        self.assertEqual(self.donor.last_contacted_on, datetime.date(2026, 12, 19))
+        data = DonorMessageSerializer(message).data
+        self.assertEqual(data["answered_by_name"], "Ola Nord")
+
+    def test_another_subject_or_an_older_mail_answers_nothing(self):
+        self.feed("IN1")
+        self.reply("S1", subject="Invitasjon til julebord")
+        self.reply("S2", received_at="2026-12-17T09:00:00+01:00")  # sent before their mail came
+        self.assertEqual((self.first().status, self.first().answered_at), ("new", None))
+
+    def test_an_old_sent_mail_does_not_move_the_contact_date_back(self):
+        self.reply(received_at="2026-10-01T09:00:00+02:00")
+        self.donor.refresh_from_db()
+        self.assertEqual(self.donor.last_contacted_on, datetime.date(2026, 11, 1))
+
+    def test_an_answer_to_someone_we_do_not_know_is_not_kept_but_still_counts(self):
+        self.feed("IN1", from_email="ny@ukjent.no")
+        response = self.reply(to_email="ny@ukjent.no")
+        self.assertEqual(response.data, {"ignored": "no_donor", "answered": 1})
+        self.assertEqual((self.first().status, DonorMessage.objects.count()), ("handled", 1))
+
+    def test_the_website_form_is_answered_whatever_the_subject(self):
+        with mock.patch("api.donor_inbox.threading.Thread"):
+            form = donor_inbox.intake(DonorMessage.SOURCE_FORM, body="Vi vil gi kaker.", subject="Gave via nettsiden: X",
+                                      from_email="kari@matas.no", received_at=timezone.make_aware(datetime.datetime(2026, 12, 18, 8)))
+        self.reply(subject="Hei fra oss")
+        form.refresh_from_db()
+        self.assertEqual(form.status, "handled")
+
+    def test_a_volunteers_mail_with_proposed_changes_stays_to_be_decided(self):
+        self.feed("IN1", from_email="ny@ukjent.no")
+        DonorMessage.objects.filter(external_id="IN1").update(topic="volunteer", signup_plan={"actions": [{"action": "withdraw"}]})
+        self.reply(to_email="ny@ukjent.no")
+        self.assertEqual((self.first().status, self.first().answered_from), ("new", "ola@alternativjul.no"))
+
+    def test_from_a_persons_own_mailbox_only_people_we_know_are_kept(self):
+        private = self.feed("P1", from_email="venn@privat.no", mailbox="ola@alternativjul.no")
+        self.assertEqual(private.data, {"ignored": "private"})
+        self.assertEqual(self.feed("P2", mailbox="ola@alternativjul.no").status_code, 201)  # a giver's contact
+        self.assertEqual(self.feed("P3", from_email="annen@matas.no", mailbox="Ola@Alternativjul.no").status_code, 201)  # their domain
+        # A shared mailbox, one nobody logs in with, and a flow that names none keep everything, as before.
+        for n, box in enumerate(("post@alternativjul.no", "gave@alternativjul.no", "")):
+            self.assertEqual(self.feed(f"N{n}", from_email="venn@privat.no", mailbox=box).status_code, 201, box)
+
+    def test_the_ai_is_given_the_mail_before_it_without_quotes(self):
+        self.feed("IN1", body="Vi lurer på hva dere trenger.")
+        self.reply(body="Kan dere gi 200 kg poteter?\n\nFra: Kari\n> gammelt")
+        self.feed("IN2", subject="SV: Poteter", body="Ja, det går fint.", received_at="2026-12-20T09:00:00+01:00")
+        message = DonorMessage.objects.get(external_id="IN2")
+        earlier = donor_inbox.earlier_mail(message)
+        self.assertEqual(len(earlier), 2)
+        self.assertIn("De skrev 2026-12-18", earlier[0])
+        self.assertIn("Vi skrev 2026-12-19, emne «SV: Poteter»:\nKan dere gi 200 kg poteter?", earlier[1])
+        self.assertNotIn("gammelt", earlier[1])
+        sent = SortDonorMessage().user({"today": "2026-12-20", "donor": "Mat AS", "history": "", "lines": [],
+                                        "earlier": earlier, "subject": message.subject, "body": message.body})
+        self.assertLess(sent.index("<tidligere>"), sent.index("<melding>"))
+        self.assertNotIn("kari@matas.no", sent)

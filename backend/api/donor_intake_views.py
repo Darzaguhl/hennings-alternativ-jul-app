@@ -20,6 +20,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.response import Response
 
 from . import donor_inbox
+from .donor_inbox import addresses
 from .models import DonorMessage
 from .throttling import DonorIngestRateThrottle, DonorOfferEmailRateThrottle, DonorOfferRateThrottle
 
@@ -91,16 +92,6 @@ class IngestSerializer(serializers.Serializer):
     mailbox = serializers.CharField(max_length=254, required=False, allow_blank=True, default="")
 
 
-def addresses(text):
-    """The plain addresses in «a@x.no; Navn <b@y.no>, c@z.no», lower-cased, without repeats."""
-    found = []
-    for part in re.split(r"[;,]", text or ""):
-        address = parseaddr(part)[1].strip().lower()
-        if "@" in address and address not in found:
-            found.append(address)
-    return found
-
-
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
@@ -110,7 +101,8 @@ def donor_inbox_ingest(request):
     body | body_html, received_at, direction?, to_email?}: one mail from the shared mailbox. The same message_id twice
     is added once, so a flow that runs again does no harm. Mail from our own domains and automatic replies are left
     out. With direction=out it is a copy of mail we sent: kept as history on the donor it went to (matched by the
-    address in to_email), and left out if it went to nobody we know."""
+    address in to_email), and left out if it went to nobody we know. It marks what it answers as done. From somebody's
+    own mailbox (see is_personal_mailbox) only mail from people we already deal with is kept."""
     token = settings.DONOR_INBOX_INGEST_TOKEN
     if not token:
         return Response({"detail": "Not enabled."}, status=status.HTTP_404_NOT_FOUND)
@@ -125,6 +117,8 @@ def donor_inbox_ingest(request):
     name, address = parseaddr(data["from_email"])
     data["from_email"], data["from_name"] = address or data["from_email"].strip(), data["from_name"] or name
     sent = data["direction"] == DonorMessage.DIR_OUT
+    mailbox = (parseaddr(data["mailbox"])[1] or data["mailbox"]).strip().lower()
+    when = data["received_at"] or timezone.now()
     own = settings.DONOR_INBOX_OWN_DOMAINS
     donor, artist, recipients = None, None, []
     if sent:
@@ -135,12 +129,17 @@ def donor_inbox_ingest(request):
         if donor is None:
             artist = next((x for x in (donor_inbox.artist_by_address(DonorMessage.SOURCE_FEED, a) for a in recipients) if x), None)
         if donor is None and artist is None:
-            return Response({"ignored": "no_donor"})
+            # Not kept, but it may still be the answer to something waiting from someone we do not know yet.
+            answered = donor_inbox.mark_answered(recipients, data["subject"], when, mailbox or data["from_email"].lower())
+            return Response({"ignored": "no_donor", **({"answered": answered} if answered else {})})
     else:
         if data["from_email"].strip().lower().rsplit("@", 1)[-1] in own:
             return Response({"ignored": "own"})
         if _AUTOMATIC.match(data["subject"]):
             return Response({"ignored": "automatic"})
+        # Somebody's own mailbox holds private mail too: from there only people we already deal with are kept.
+        if donor_inbox.is_personal_mailbox(mailbox) and not donor_inbox.is_known_correspondent(data["from_email"]):
+            return Response({"ignored": "private"})
     body = data["body"].strip() or plain_text(data["body_html"])
     if not body:
         return Response({"ignored": "empty"})
@@ -150,10 +149,13 @@ def donor_inbox_ingest(request):
         with transaction.atomic():
             message = donor_inbox.intake(
                 DonorMessage.SOURCE_FEED, body=body, subject=data["subject"], from_name=data["from_name"],
-                from_email=data["from_email"], external_id=data["message_id"], received_at=data["received_at"] or timezone.now(),
+                from_email=data["from_email"], external_id=data["message_id"], received_at=when,
                 direction=data["direction"], to_email="; ".join(recipients), donor=donor, artist=artist,
-                mailbox=(parseaddr(data["mailbox"])[1] or data["mailbox"]).strip().lower(),
+                mailbox=mailbox,
             )
+            if sent:
+                donor_inbox.mark_answered(recipients, data["subject"], when, mailbox or data["from_email"].lower())
+                donor_inbox.note_contact(recipients, when)
     except IntegrityError:  # the same mail arrived twice at once
         return Response({"duplicate": True})
     return Response({"id": message.id}, status=status.HTTP_201_CREATED)

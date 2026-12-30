@@ -6,13 +6,16 @@ import datetime
 import logging
 import re
 import threading
+from email.utils import parseaddr
 
+from django.conf import settings
 from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import plan_suggestions
 from .ai import AIError, run_task
-from .models import Artist, ArtistApplication, ArtistContact, Donor, DonorContact, DonorMessage, Event, PlanLine, current_year
+from .models import Artist, ArtistApplication, ArtistContact, Donor, DonorContact, DonorMessage, Event, PlanLine, User, current_year
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +30,110 @@ FREE_MAIL = {
 
 _HEADER = re.compile(r"^\s*(fra|from|sendt|sent|til|to|kopi|cc|emne|subject|dato|date)\s*:", re.I)
 _QUOTE_START = re.compile(r"^\s*(den .{3,80} skrev|on .{3,100} wrote|-{2,}\s*(original|opprinnelig|forwarded|videresendt)|_{8,})", re.I)
+
+
+def addresses(text):
+    """The plain addresses in «a@x.no; Navn <b@y.no>, c@z.no», lower-cased, without repeats."""
+    found = []
+    for part in re.split(r"[;,]", text or ""):
+        address = parseaddr(part)[1].strip().lower()
+        if "@" in address and address not in found:
+            found.append(address)
+    return found
+
+
+def is_personal_mailbox(mailbox) -> bool:
+    """One person's own mail, fed in: a mailbox somebody logs in to the admin with, and not one of the shared ones."""
+    box = (mailbox or "").strip().lower()
+    if not box or box in settings.DONOR_INBOX_SHARED_MAILBOXES:
+        return False
+    return User.objects.filter(email__iexact=box, is_active=True).exists()
+
+
+def is_known_correspondent(address) -> bool:
+    """Someone we already deal with: a giver's, hotel's or artist's contact (or their company's domain), a
+    registered volunteer, or an address we have had mail with before."""
+    from . import signup_mail  # not at the top: it needs the views, which need this module
+
+    address = (address or "").strip().lower()
+    if not address:
+        return False
+    if match_donor(address) or artist_by_address(DonorMessage.SOURCE_FEED, address) or signup_mail.match_volunteer(address):
+        return True
+    if DonorMessage.objects.filter(from_email__iexact=address).exists():
+        return True
+    written = DonorMessage.objects.filter(direction=DonorMessage.DIR_OUT, to_email__icontains=address).values_list("to_email", flat=True)
+    return any(address in addresses(to) for to in written)
+
+
+_REPLY_PREFIX = re.compile(r"^\s*(?:(?:re|sv|aw|vs|vb|fw|fwd)\s*(?:\[\d+\])?\s*:\s*)+", re.I)
+
+
+def _thread(subject) -> str:
+    """The subject without «Re:», «SV:» and the like, to tell whether two mails are one conversation."""
+    return " ".join(_REPLY_PREFIX.sub("", subject or "").split()).casefold()[:150]
+
+
+def mark_answered(recipients, subject, sent_at, mailbox) -> int:
+    """A mail we sent answers what was waiting from the people it went to: the same subject, or (for the website's
+    form, which starts no mail thread) anything from them. Returns how many. They are marked done, except a
+    volunteer's mail with changes still proposed: somebody has to decide those, answered or not."""
+    wanted = Q()
+    for address in recipients:
+        wanted |= Q(from_email__iexact=address)
+    if not wanted:
+        return 0
+    key, count = _thread(subject), 0
+    waiting = DonorMessage.objects.filter(
+        wanted, direction=DonorMessage.DIR_IN, status=DonorMessage.STATUS_NEW, received_at__lte=sent_at
+    )
+    for message in waiting:
+        if message.source != DonorMessage.SOURCE_FORM and (not key or _thread(message.subject) != key):
+            continue
+        message.answered_at, message.answered_from = sent_at, (mailbox or "")[:254]
+        fields = ["answered_at", "answered_from"]
+        if not (message.topic == DonorMessage.TOPIC_VOLUNTEER and (message.signup_plan or {}).get("actions")):
+            message.status, message.handled_at = DonorMessage.STATUS_HANDLED, sent_at
+            fields += ["status", "handled_at"]
+        message.save(update_fields=fields)
+        count += 1
+    return count
+
+
+def note_contact(recipients, sent_at):
+    """We wrote to them: «sist kontaktet» moves forward for each giver among the recipients."""
+    day = min(timezone.localdate(sent_at), timezone.localdate())
+    for donor in {d.pk: d for d in (match_donor(a) for a in recipients) if d}.values():
+        if donor.last_contacted_on is None or donor.last_contacted_on < day:
+            donor.last_contacted_on = day
+            donor.save(update_fields=["last_contacted_on"])
+
+
+def earlier_mail(message, limit=3) -> list:
+    """The latest mail before this one with the same address, either way, oldest first: what a short reply like
+    «ja, det går fint» is an answer to. Without signatures and quoted text."""
+    address = (message.from_email or "").strip().lower()
+    if not address:
+        return []
+    rows = (
+        DonorMessage.objects.filter(
+            Q(direction=DonorMessage.DIR_IN, from_email__iexact=address)
+            | Q(direction=DonorMessage.DIR_OUT, to_email__icontains=address),
+            received_at__lte=message.received_at,
+        )
+        .exclude(pk=message.pk)
+        .order_by("-received_at", "-id")[: limit * 3]
+    )
+    found = []
+    for row in rows:
+        if row.direction == DonorMessage.DIR_OUT and address not in addresses(row.to_email):
+            continue  # «ola@x.no» is also inside «nicola@x.no»
+        who = "Vi skrev" if row.direction == DonorMessage.DIR_OUT else "De skrev"
+        day = timezone.localtime(row.received_at).date().isoformat()
+        found.append(f"{who} {day}, emne «{row.subject}»:\n{clean_body(row.body)[:800]}")
+        if len(found) == limit:
+            break
+    return found[::-1]
 
 
 def clean_body(text) -> str:
@@ -316,6 +423,7 @@ def sort(message_id):
             "donor": message.donor.name if message.donor else message.organisation,
             "history": history(message.donor),
             "lines": plan_suggestions.lines_for_ai(message),
+            "earlier": earlier_mail(message),
             "subject": message.subject,
             "body": clean_body(message.body),
         }
@@ -389,6 +497,7 @@ def draft_reply(message, instruction=""):
         "summary": message.ai_summary,
         "subject": message.subject,
         "body": clean_body(message.body),
+        "earlier": earlier_mail(message),
         "instruction": (instruction or "").strip()[:300],
     }
     result = run_task(event, "draft_donor_reply", context)
