@@ -126,3 +126,55 @@ class PipelineApiTests(TestCase):
     def test_leder_still_has_no_access(self):
         self.client.force_authenticate(self.leder)
         self.assertEqual(self.client.get("/api/plan-lines/?view=to_thank").status_code, 403)
+
+
+class ThankTheGiverTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="eier", email="eier@example.test")
+        event = Event.objects.create(title="Jul", is_active=True)
+        Membership.objects.create(event=event, user=self.owner, role=Membership.ROLE_OWNER)
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        self.donor = Donor.objects.create(name="Mat AS", last_contacted_on=datetime.date(2026, 1, 5))
+        self.url = f"/api/donors/{self.donor.id}/thank/"
+
+    def test_one_thank_you_marks_every_line_that_arrived_that_year(self):
+        bread = line("Brød", donor=self.donor, status="delivered")
+        cake = line("Kake", donor=self.donor, status="delivered")
+        earlier = line("Melk", donor=self.donor, status="delivered", thanked_on=datetime.date(2026, 12, 1))
+        waiting = line("Ost", donor=self.donor, status="confirmed")
+        last_year = line("Brød", year=2025, donor=self.donor, status="delivered")
+        other = line("Smør", donor=Donor.objects.create(name="Annen"), status="delivered")
+        today = timezone.localdate()
+
+        response = self.client.post(self.url, {"year": 2026}, format="json")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(sorted(response.data["thanked"]), sorted([bread.id, cake.id]))
+        self.assertEqual(response.data["previous_last_contacted_on"], datetime.date(2026, 1, 5))
+        for row in (bread, cake, earlier, waiting, last_year, other):
+            row.refresh_from_db()
+        self.assertEqual((bread.thanked_on, cake.thanked_on), (today, today))
+        self.assertEqual(earlier.thanked_on, datetime.date(2026, 12, 1))  # keeps the day it was done
+        self.assertEqual((waiting.thanked_on, last_year.thanked_on, other.thanked_on), (None, None, None))
+        self.donor.refresh_from_db()
+        self.assertEqual(self.donor.last_contacted_on, today)
+
+    def test_nothing_to_thank_for_changes_nothing(self):
+        line("Ost", donor=self.donor, status="confirmed")
+        response = self.client.post(self.url, {"year": 2026}, format="json")
+        self.assertEqual(response.data["thanked"], [])
+        self.donor.refresh_from_db()
+        self.assertEqual(self.donor.last_contacted_on, datetime.date(2026, 1, 5))
+
+    def test_a_year_is_required(self):
+        self.assertEqual(self.client.post(self.url, {}, format="json").status_code, 400)
+
+    def test_only_admins_may_thank(self):
+        row = line("Brød", donor=self.donor, status="delivered")
+        self.client.force_authenticate(User.objects.create_user(username="friv", email="friv@example.test"))
+        self.assertEqual(self.client.post(self.url, {"year": 2026}, format="json").status_code, 403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post(self.url, {"year": 2026}, format="json").status_code, 401)
+        row.refresh_from_db()
+        self.assertIsNone(row.thanked_on)
