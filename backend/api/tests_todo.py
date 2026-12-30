@@ -3,7 +3,7 @@ from unittest import mock
 
 from django.utils import timezone
 
-from .models import Assignment, HelpRequest, PlacementFeedback, PublishedPlacement, Skill
+from .models import Assignment, Donor, HelpRequest, PlacementFeedback, PublishedPlacement, Skill
 from .tests import make_slot
 from .tests_planning import PlanningBase
 
@@ -70,6 +70,20 @@ class StaffItems(TodoBase):
         self.assertEqual(self.items(self.admin)["no_leader"]["count"], 1)
         self.hosting.leaders.add(self.leader)
         self.assertNotIn("no_leader", self.items(self.admin))
+
+    def test_a_giver_to_contact_again_shows_for_admins_from_the_day(self):
+        today = timezone.localdate()
+        Donor.objects.create(name="Senere", next_contact_on=today + datetime.timedelta(days=1))
+        Donor.objects.create(name="Sluttet", next_contact_on=today, is_active=False)
+        self.assertNotIn("followups", self.items(self.admin))
+        due = Donor.objects.create(name="I dag", next_contact_on=today)
+        item = self.items(self.admin)["followups"]
+        self.assertEqual((item["count"], item["severity"], item["donor"]), (1, "normal", due.pk))
+        Donor.objects.create(name="Forfalt", next_contact_on=today - datetime.timedelta(days=30))
+        item = self.items(self.admin)["followups"]
+        self.assertEqual((item["count"], "donor" in item), (2, False))
+        for who in (self.door, self.leader):
+            self.assertNotIn("followups", self.items(who), who.first_name)
 
     def test_nothing_to_do_gives_an_empty_list(self):
         self.put(self.kari, self.kitchen)

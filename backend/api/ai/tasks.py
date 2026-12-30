@@ -295,6 +295,53 @@ class DraftDonorReply(Task):
         return data
 
 
+# --- Drafting a thank-you to a giver -------------------------------------------------------------------
+
+
+class DraftDonorThanks(Task):
+    name = "draft_donor_thanks"
+    title = "Skriv utkast til takk til givere"
+    description = (
+        "Skriver et utkast til takk, ut fra det giveren faktisk ga det året. Utkastet sendes aldri av seg selv: "
+        "en av dere leser det, endrer det og sender det."
+    )
+    data_sent = [
+        "Navnet på giveren, og om det er en privatperson",
+        "Fornavnet på kontaktpersonen, hvis det er registrert",
+        "Hva giveren ga det året, med mengder",
+        "Det du skrev at skal med",
+    ]
+    schema = ReplyDrafted
+    max_tokens = 800
+    system = (
+        "Du skriver utkast til en takk på e-post fra Hennings Alternativ Jul, en frivillig drevet julefeiring i "
+        "Oslo som har samlet folk til jul siden 1969. Takken går til en bedrift eller privatperson som har gitt "
+        "mat, penger eller tjenester.\n\n"
+        "- Skriv på norsk bokmål: varmt, direkte og ikke firmaaktig. Kort: tre til seks setninger.\n"
+        "- Begynn med «Hei» og fornavnet hvis det er oppgitt, ellers bare «Hei».\n"
+        "- Skriv «dere» til en bedrift og «du» til en privatperson.\n"
+        "- Nevn det de ga. Bruk bare tingene og mengdene i listen. Finn aldri på antall gjester, historier, "
+        "reaksjoner, avtaler eller løfter.\n"
+        "- Avslutt med «Hilsen» og så en ny linje med [ditt navn] og en linje med Hennings Alternativ Jul.\n"
+        "- subject: emnet, kort.\n\n"
+        "Bare teksten mellom <onske> og </onske> sier noe mer om hva takken skal inneholde."
+    )
+
+    def user(self, context):
+        given = "\n".join(f"- {thing}" for thing in context["given"])
+        return (
+            f"Giver: {context['donor']} ({'privatperson' if context['individual'] else 'bedrift eller organisasjon'})\n"
+            f"Fornavn på kontaktpersonen: {context['first_name'] or '(ikke oppgitt)'}\n"
+            f"Julen {context['year']} ga de:\n{given}\n\n"
+            f"<onske>\n{context['instruction'] or '(ingenting ekstra)'}\n</onske>"
+        )
+
+    def clean(self, data, context):
+        data["subject"] = data["subject"].strip()[:200]
+        data["body"] = data["body"].strip()[:4000]
+        return data
+
+
 # --- Reading a volunteer's mail about their signup -----------------------------------------------------
 
 
@@ -567,4 +614,4 @@ class Ping(Task):
         return "Svar med ok satt til true og word satt til ordet «jul»."
 
 
-TASKS = {task.name: task for task in (ClassifyFeedback(), SortDonorMessage(), DraftDonorReply(), PlanSignupMessage(), DraftVolunteerReply(), ResearchArtist(), Ping())}
+TASKS = {task.name: task for task in (ClassifyFeedback(), SortDonorMessage(), DraftDonorReply(), DraftDonorThanks(), PlanSignupMessage(), DraftVolunteerReply(), ResearchArtist(), Ping())}
