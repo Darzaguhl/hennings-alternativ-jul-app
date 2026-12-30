@@ -1,13 +1,16 @@
 """The donor pipeline: the new statuses, the working lists, and how declined lines are treated."""
 import datetime
+from decimal import Decimal
 from unittest import mock
 
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from .ai import AIError
+from .ai.tasks import DraftDonorThanks
 from .crm import pipeline_queryset, suggest_for_line
-from .models import Donor, Event, FoodItem, Membership, PlanLine, User
+from .models import Donor, DonorContact, Event, FoodItem, Membership, PlanLine, User
 
 
 def line(item_name="Poteter", year=2026, donor=None, **fields):
@@ -178,3 +181,55 @@ class ThankTheGiverTests(TestCase):
         self.assertEqual(self.client.post(self.url, {"year": 2026}, format="json").status_code, 401)
         row.refresh_from_db()
         self.assertIsNone(row.thanked_on)
+
+
+class ThankDraftTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="eier", email="eier@example.test")
+        self.event = Event.objects.create(title="Jul", is_active=True)
+        Membership.objects.create(event=self.event, user=self.owner, role=Membership.ROLE_OWNER)
+        self.client = APIClient()
+        self.client.force_authenticate(self.owner)
+        self.donor = Donor.objects.create(name="Mat AS")
+        DonorContact.objects.create(donor=self.donor, name="Kari Nordmann", email="kari@example.test", is_primary=True)
+        self.url = f"/api/donors/{self.donor.id}/thank-draft/"
+        line("Brød", donor=self.donor, status="delivered", quantity_confirmed=50, unit="stk")
+        line("Poteter", donor=self.donor, status="delivered", quantity_confirmed=200, quantity_received=Decimal("80.5"), unit="kg")
+        line("Kake", donor=self.donor, status="delivered", quantity_confirmed=10, quantity_received=0)
+        line("Ost", donor=self.donor, status="confirmed", quantity_confirmed=5)
+
+    def test_without_ai_the_template_names_only_what_arrived(self):
+        with mock.patch("api.donor_inbox.run_task") as run:
+            run.side_effect = AIError("disabled", "AI er slått av for arrangementet.")
+            data = self.client.post(self.url, {"year": 2026}, format="json").data
+        self.assertEqual((data["ai"], data["ai_message"], data["email"]), (False, "", "kari@example.test"))
+        self.assertIn("Hei Kari,", data["body"])
+        self.assertIn("- Brød (50 stk)\n- Poteter (80,5 kg)\n", data["body"])
+        self.assertNotIn("Kake", data["body"])
+        self.assertNotIn("Ost", data["body"])
+
+    def test_with_ai_it_gets_the_facts_and_nothing_is_saved(self):
+        drafted = mock.Mock(data={"subject": "Tusen takk", "body": "Hei Kari, takk!"})
+        with mock.patch("api.donor_inbox.run_task", return_value=drafted) as run:
+            data = self.client.post(self.url, {"year": 2026, "instruction": "Nevn at vi sees"}, format="json").data
+        self.assertEqual((data["ai"], data["subject"], data["body"]), (True, "Tusen takk", "Hei Kari, takk!"))
+        _, task, context = run.call_args.args
+        self.assertEqual(task, "draft_donor_thanks")
+        self.assertEqual(context["given"], ["Brød (50 stk)", "Poteter (80,5 kg)"])
+        self.assertEqual((context["first_name"], context["instruction"]), ("Kari", "Nevn at vi sees"))
+        self.assertNotIn("kari@example.test", DraftDonorThanks().user(context))
+        self.assertFalse(PlanLine.objects.filter(thanked_on__isnull=False).exists())
+
+    def test_when_the_ai_fails_the_template_comes_with_the_reason(self):
+        with mock.patch("api.donor_inbox.run_task", side_effect=AIError("provider_error", "Noe gikk galt.")):
+            data = self.client.post(self.url, {"year": 2026}, format="json").data
+        self.assertEqual((data["ai"], data["ai_message"]), (False, "Noe gikk galt."))
+        self.assertIn("Brød", data["body"])
+
+    def test_nothing_arrived_nothing_to_draft(self):
+        response = self.client.post(self.url, {"year": 2025}, format="json")
+        self.assertEqual(response.status_code, 400)
+
+    def test_only_admins(self):
+        self.client.force_authenticate(User.objects.create_user(username="friv", email="friv@example.test"))
+        self.assertEqual(self.client.post(self.url, {"year": 2026}, format="json").status_code, 403)

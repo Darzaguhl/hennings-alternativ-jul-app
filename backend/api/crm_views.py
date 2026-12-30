@@ -123,6 +123,16 @@ class DonorViewSet(viewsets.ModelViewSet):
                     donor.save(update_fields=["last_contacted_on"])
         return Response({"thanked": thanked, "previous_last_contacted_on": previous})
 
+    @action(detail=True, methods=["post"], url_path="thank-draft")
+    def thank_draft(self, request, pk=None):
+        """POST {year[, instruction]}: a draft thank-you for what arrived from this donor that year, to read and send
+        oneself. Nothing is saved or sent."""
+        year = _year_param(request)
+        draft = donor_inbox.draft_thanks(self.get_object(), year, str(request.data.get("instruction") or ""))
+        if draft is None:
+            raise ValidationError({"detail": f"Det er ikke noe mottatt å takke for i {year}."})
+        return Response(draft)
+
     @action(detail=True, methods=["post"], url_path="merge")
     def merge(self, request, pk=None):
         """POST {into: <donor id>}: fold this donor into another -- for the

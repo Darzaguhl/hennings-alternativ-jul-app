@@ -1,6 +1,6 @@
 """«Oversikt»: what needs doing now, and how the coming vakter stand.
 
-Numbers only, no names. The people who run the planning (admins and the door staff, «Koordinator») see
+Numbers only, no names (one id, to open a single giver to follow up). The people who run the planning (admins and the door staff, «Koordinator») see
 the whole event; an oppgave leader sees only what is about the oppgaver they lead (their feedback, help
 requests and the vakter they are on). Each item says what it is about, how many, and how urgent; the
 dashboard turns that into text and a link."""
@@ -14,7 +14,7 @@ from . import feedback as feedback_module
 from . import publishing
 from . import work
 from .live import window
-from .models import Assignment, HelpRequest, OppgaveSlot, PlacementFeedback, VaktDecision
+from .models import Assignment, Donor, HelpRequest, OppgaveSlot, PlacementFeedback, VaktDecision
 from .placement import overview
 from .staffing import needs, table
 
@@ -139,6 +139,11 @@ def build(event, user):
         if event.is_admin(user):  # appointing oppgaveledere is part of the setup
             add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
         add("work_unowned", packages["unowned"], NORMAL)
+        if event.is_admin(user):  # the givers are theirs alone
+            due = list(Donor.objects.filter(is_active=True, next_contact_on__lte=today).values_list("id", flat=True))
+            add("followups", len(due), NORMAL)
+            if len(due) == 1:
+                items[-1]["donor"] = due[0]  # only one: the dashboard opens it straight away
 
     items.sort(key=lambda item: item["severity"] != URGENT)  # urgent first, otherwise as listed
     return {"items": items, "vakter": vakter, "scope": "all" if staff else "own"}

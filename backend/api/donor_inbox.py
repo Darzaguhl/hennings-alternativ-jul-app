@@ -206,6 +206,60 @@ def history(donor) -> str:
     return "; ".join(parts)
 
 
+def given(donor, year) -> list:
+    """What arrived from this donor that year, one short text per line: «Brød (50 stk)»."""
+    lines = PlanLine.objects.filter(donor=donor, year=year, status=PlanLine.STATUS_DELIVERED).select_related("item").order_by("item__name")
+    things = []
+    for line in lines:
+        amount = line.quantity_received if line.quantity_received is not None else line.quantity_confirmed
+        if amount is None:
+            things.append(line.item.name)
+        elif amount:  # recorded as nothing: it never came, so there is nothing to thank for
+            number = f"{amount.normalize():f}".replace(".", ",")
+            things.append(f"{line.item.name} ({f'{number} {line.unit}'.strip()})")
+    return things
+
+
+def thanks_template(first_name, individual, year, things) -> dict:
+    """The thank-you without AI: the same facts, plainly."""
+    who = "du" if individual else "dere"
+    listed = "\n".join(f"- {thing}" for thing in things)
+    hello = f"Hei {first_name}".strip()
+    return {
+        "subject": f"Takk for gaven til julen {year}",
+        "body": (
+            f"{hello},\n\nTusen takk for det {who} ga til Hennings Alternativ Jul {year}:\n{listed}\n\n"
+            f"{who.capitalize()} er med på å gjøre julen god for mange.\n\nHilsen\n[ditt navn]\nHennings Alternativ Jul"
+        ),
+    }
+
+
+def draft_thanks(donor, year, instruction=""):
+    """A thank-you to read through and send, from what arrived that year, or None when nothing did. Written by the
+    AI when it is on, otherwise (or when it fails) from a plain template, with why in «ai_message». Nothing is
+    saved or sent."""
+    things = given(donor, year)
+    if not things:
+        return None
+    contacts = list(donor.contacts.all())  # the primary one comes first
+    contact = next((c for c in contacts if c.email), contacts[0] if contacts else None)
+    first_name = contact.name.split()[0] if contact and contact.name.strip() else ""
+    individual = donor.kind == Donor.KIND_INDIVIDUAL
+    answer = {"email": contact.email if contact else "", "ai": False, "ai_message": ""}
+    event = _ai_event()
+    if event is not None:
+        context = {
+            "donor": donor.name, "individual": individual, "first_name": first_name, "year": year,
+            "given": things, "instruction": (instruction or "").strip()[:300],
+        }
+        try:
+            return {**answer, **run_task(event, "draft_donor_thanks", context).data, "ai": True}
+        except AIError as err:
+            if err.code != "disabled":
+                answer["ai_message"] = err.message
+    return {**answer, **thanks_template(first_name, individual, year, things)}
+
+
 def _ai_event():
     """The arrangement whose AI settings the inbox uses: the active one."""
     return Event.objects.filter(is_active=True, is_rehearsal=False).first()
