@@ -1835,6 +1835,8 @@ class DonorMessage(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_NEW)
     handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     handled_at = models.DateTimeField(null=True, blank=True)
+    answered_at = models.DateTimeField(null=True, blank=True, help_text="When a mail we sent, fed in from a mailbox, answered this one.")
+    answered_from = models.CharField(max_length=254, blank=True, help_text="Which of our addresses answered it.")
 
     ai_status = models.CharField(max_length=8, choices=AI_CHOICES, default=AI_PENDING)
     ai_category = models.CharField(max_length=20, blank=True)

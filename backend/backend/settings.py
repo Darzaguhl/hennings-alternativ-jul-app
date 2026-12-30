@@ -286,6 +286,13 @@ DONOR_INBOX_INGEST_TOKEN = os.environ.get("DONOR_INBOX_INGEST_TOKEN") or ""
 DONOR_INBOX_OWN_DOMAINS = [
     d.strip().lower() for d in (os.environ.get("DONOR_INBOX_OWN_DOMAINS") or "alternativjul.no").split(",") if d.strip()
 ]
+# Mailboxes several people share: everything that arrives there is kept. Any other mailbox that someone logs in to the
+# admin with is taken to be their own, and only mail from people we already know is kept from it. Default: post@.
+DONOR_INBOX_SHARED_MAILBOXES = [
+    a.strip().lower()
+    for a in (os.environ.get("DONOR_INBOX_SHARED_MAILBOXES") or ",".join(f"post@{d}" for d in DONOR_INBOX_OWN_DOMAINS)).split(",")
+    if a.strip()
+]
 
 # Base URL of the admin dashboard for this environment, used to build the
 # link in invite emails. Differs between preprod/prod, so it's env-driven

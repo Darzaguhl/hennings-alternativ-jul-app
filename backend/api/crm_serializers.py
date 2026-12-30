@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine
+from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine, User
 
 
 class DonorContactSerializer(serializers.ModelSerializer):
@@ -201,6 +201,7 @@ class DonorMessageSerializer(serializers.ModelSerializer):
 
     donor_name = serializers.CharField(source="donor.name", read_only=True, default=None)
     volunteer_name = serializers.SerializerMethodField()
+    answered_by_name = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     plan_suggestions = serializers.SerializerMethodField()
     plan_new_goods = serializers.SerializerMethodField()
@@ -210,12 +211,12 @@ class DonorMessageSerializer(serializers.ModelSerializer):
         fields = [
             "id", "received_at", "source", "direction", "to_email", "topic", "volunteer", "volunteer_name", "signup_plan",
             "signup_result", "mailbox", "artist", "from_name", "from_email", "organisation", "phone", "subject", "body",
-            "donor", "donor_name", "history", "status", "handled_at",
+            "donor", "donor_name", "history", "status", "handled_at", "answered_at", "answered_from", "answered_by_name",
             "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction", "draft_subject", "draft_body", "plan_suggestions", "plan_new_goods",
         ]
         read_only_fields = [
-            "id", "source", "direction", "to_email", "topic", "volunteer", "signup_plan", "signup_result", "mailbox", "artist", "handled_at", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
+            "id", "source", "direction", "to_email", "topic", "volunteer", "signup_plan", "signup_result", "mailbox", "artist", "handled_at", "answered_at", "answered_from", "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_extracted",
             "draft_instruction",
         ]
         extra_kwargs = {"body": {"max_length": 20000}}
@@ -224,6 +225,13 @@ class DonorMessageSerializer(serializers.ModelSerializer):
         from .donor_inbox import history
 
         return history(obj.donor)
+
+    def get_answered_by_name(self, obj):
+        """Who has the address that answered, when somebody logs in with it (a shared mailbox has nobody)."""
+        if not obj.answered_from:
+            return ""
+        user = User.objects.filter(email__iexact=obj.answered_from, is_active=True).first()
+        return user.get_full_name().strip() if user else ""
 
     def get_volunteer_name(self, obj):
         user = obj.volunteer
