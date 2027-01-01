@@ -128,6 +128,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  // The newest tokens, also for a request made before React has re-rendered with them.
+  const tokens = useRef<{ access: string | null; refresh: string | null }>({ access: null, refresh: null });
+  // One renewal at a time: the server accepts each refresh token only once.
+  const renewal = useRef<Promise<string | null> | null>(null);
 
   // Prime auth state from storage on startup
   useEffect(() => {
@@ -138,6 +142,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           tokenStorage.getItem(REFRESH_TOKEN_KEY),
         ]);
 
+        tokens.current = { access: storedAccess ?? null, refresh: storedRefresh ?? null };
         setToken(storedAccess ?? null);
         setRefreshToken(storedRefresh ?? null);
       } catch (err) {
@@ -176,6 +181,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [loading, token, currentUser, fetchCurrentUser]);
 
   const persistTokens = useCallback(async (access: string, refresh: string) => {
+    tokens.current = { access, refresh };
     await Promise.all([
       tokenStorage.setItem(ACCESS_TOKEN_KEY, access),
       tokenStorage.setItem(REFRESH_TOKEN_KEY, refresh),
@@ -185,6 +191,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   const clearTokens = useCallback(async () => {
+    tokens.current = { access: null, refresh: null };
     await Promise.all([
       tokenStorage.removeItem(ACCESS_TOKEN_KEY),
       tokenStorage.removeItem(REFRESH_TOKEN_KEY),
@@ -279,71 +286,60 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [clearTokens, token]);
 
+  // A new access token, or null. Requests that fail at the same time wait for the same renewal.
+  const renewAccess = useCallback(() => {
+    renewal.current ??= (async () => {
+      const refresh = tokens.current.refresh;
+      if (!refresh) return null;
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/token/refresh/`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh }),
+        });
+        // A server that is starting up or busy says nothing about the login: stay signed in.
+        if ([429, 502, 503, 504].includes(response.status)) return null;
+
+        const data: { access?: string; refresh?: string } = response.ok ? await response.json() : {};
+        if (!data.access) {
+          await logout();
+          return null;
+        }
+
+        // The backend rotates refresh tokens (a fresh one comes back on every
+        // /token/refresh/ call, and the one just used gets blacklisted), so the
+        // new one has to be kept for the next renewal.
+        await persistTokens(data.access, data.refresh ?? refresh);
+        return data.access;
+      } catch (err) {
+        // Usually no network. The refresh token is still good, so try again later.
+        console.warn("Token refresh failed", err);
+        return null;
+      }
+    })().finally(() => {
+      renewal.current = null;
+    });
+    return renewal.current;
+  }, [logout, persistTokens]);
+
   const apiFetch = useCallback(
     async (input: FetchArgs[0], init?: FetchArgs[1]) => {
       const url = resolveUrl(input);
-      const initialHeaders = buildHeaders(init?.headers);
-
-      if (token) {
-        initialHeaders.set("Authorization", `Bearer ${token}`);
-      }
-
-      const finalInit: RequestInit = {
-        ...init,
-        headers: initialHeaders,
+      const send = (access: string | null) => {
+        const headers = buildHeaders(init?.headers);
+        if (access) headers.set("Authorization", `Bearer ${access}`);
+        return fetch(url, { ...init, headers });
       };
 
-      let response = await fetch(url, finalInit);
+      const used = tokens.current.access ?? token;
+      const response = await send(used);
+      if (response.status !== 401 || !tokens.current.refresh) return response;
 
-      if (response.status !== 401 || !refreshToken) {
-        return response;
-      }
-
-      // Attempt to refresh the access token and retry once
-      try {
-        const refreshResponse = await fetch(`${API_BASE_URL}/api/token/refresh/`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh: refreshToken }),
-        });
-
-        if (!refreshResponse.ok) {
-          await logout();
-          return response;
-        }
-
-        const refreshData: { access?: string; refresh?: string } = await refreshResponse.json();
-        if (!refreshData.access) {
-          await logout();
-          return response;
-        }
-
-        // The backend rotates refresh tokens (a fresh one comes back on
-        // every /token/refresh/ call, and the one just used gets
-        // blacklisted) -- persist it too, or the *next* refresh attempt
-        // fails with an already-used token and force-logs the user out.
-        if (refreshData.refresh) {
-          await tokenStorage.setItem(REFRESH_TOKEN_KEY, refreshData.refresh);
-          setRefreshToken(refreshData.refresh);
-        }
-        await tokenStorage.setItem(ACCESS_TOKEN_KEY, refreshData.access);
-        setToken(refreshData.access);
-
-        const retryHeaders = buildHeaders(init?.headers);
-        retryHeaders.set("Authorization", `Bearer ${refreshData.access}`);
-
-        response = await fetch(url, {
-          ...init,
-          headers: retryHeaders,
-        });
-      } catch (err) {
-        console.error("Token refresh failed", err);
-        await logout();
-      }
-
-      return response;
+      // Another request may have renewed the login while this one was on its way.
+      const access = tokens.current.access !== used ? tokens.current.access : await renewAccess();
+      return access ? send(access) : response;
     },
-    [token, refreshToken, logout]
+    [token, renewAccess]
   );
 
   const refreshCurrentUser = useCallback(() => fetchCurrentUser(), [fetchCurrentUser]);
