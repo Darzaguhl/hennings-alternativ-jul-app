@@ -1,3 +1,4 @@
+import base64
 import datetime
 import time
 
@@ -130,7 +131,6 @@ from .throttling import (
     PasswordSetupRequestRateThrottle,
     RegisterRateThrottle,
 )
-from .vision import identify_item
 
 
 # How many have signed up and been placed, worked out in the same query as the vakt or
@@ -3268,9 +3268,9 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
 @permission_classes([permissions.IsAuthenticated])
 @throttle_classes([InventoryIdentifyRateThrottle])
 def identify_inventory_photo(request):
-    """Best-effort AI suggestion for a photo of a donated item -- see
-    api.vision.identify_item. Deliberately does not touch InventoryItem at
-    all: this is a preview step, not a save. The photo is uploaded again
+    """Best-effort AI suggestion for a photo of a donated item, by the AI the event has chosen (off means no
+    suggestion) -- see api.ai.tasks.IdentifyInventoryPhoto. An empty answer means «fill it in yourself».
+    Deliberately does not touch InventoryItem at all: this is a preview step, not a save. The photo is uploaded again
     as part of the actual POST /api/inventory-items/ call, which is what
     persists it (see the mobile app's Lager screen)."""
 
@@ -3278,8 +3278,21 @@ def identify_inventory_photo(request):
     if not photo:
         return Response({"detail": "photo is required."}, status=status.HTTP_400_BAD_REQUEST)
 
-    suggestion = identify_item(photo.read(), media_type=photo.content_type or "image/jpeg")
-    return Response(suggestion)
+    # The event the lager screen registers on: the active one, else the newest.
+    events = Event.objects.filter(is_rehearsal=False)
+    event = events.filter(is_active=True).first() or events.order_by("-id").first()
+    if not event:
+        return Response({})
+    media_type = photo.content_type if photo.content_type in ("image/png", "image/webp", "image/gif") else "image/jpeg"
+    context = {
+        "data": base64.b64encode(photo.read()).decode("ascii"),
+        "media_type": media_type,
+        "categories": dict(InventoryCategory.objects.values_list("name", "id")),
+    }
+    try:
+        return Response(run_task(event, "identify_inventory_photo", context).data)
+    except AIError:
+        return Response({})
 
 
 class SkillViewSet(viewsets.ModelViewSet):

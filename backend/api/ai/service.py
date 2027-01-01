@@ -42,7 +42,7 @@ def run_task(event, task_name, context):
     provider = PROVIDERS[provider_key]
     if not provider.configured():
         raise AIError("not_configured", f"Nøkkelen mangler på serveren ({provider.api_key_variable}).")
-    model = event.ai_model or provider.default_model
+    model = event.ai_model or task.default_models.get(provider_key) or provider.default_model
     started = time.monotonic()
     try:
         if task.research:
@@ -57,6 +57,8 @@ def run_task(event, task_name, context):
                 model=model,
                 base_url=event.ai_base_url,
                 max_tokens=task.max_tokens,
+                timeout=task.timeout,
+                retries=task.retries,
             )
         data = task.clean(completion.data, context)
     except AIError as err:

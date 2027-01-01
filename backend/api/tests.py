@@ -1162,15 +1162,14 @@ class InventoryItemTests(TestCase):
 
 
 class InventoryIdentifyTests(TestCase):
-    """With ANTHROPIC_API_KEY unset (the test default -- see settings.py),
-    api.vision.identify_item degrades gracefully rather than requiring a
-    real key to pass CI, same contract as the Resend-backed email tests."""
+    """With no event that has an AI switched on there is no suggestion, and the
+    volunteer fills the form in (more in tests_ai.py)."""
 
     def setUp(self):
         self.volunteer = User.objects.create_user(username="inv-identify-volunteer", password="pw")
         self.client = APIClient()
 
-    def test_identify_without_api_key_returns_empty_suggestion(self):
+    def test_identify_without_an_event_returns_empty_suggestion(self):
         self.client.force_authenticate(user=self.volunteer)
         photo = SimpleUploadedFile("item.jpg", b"not-a-real-image", content_type="image/jpeg")
         response = self.client.post("/api/inventory/identify/", {"photo": photo}, format="multipart")

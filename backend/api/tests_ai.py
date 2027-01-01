@@ -1,13 +1,14 @@
 import json
 from unittest import mock
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
 
 from .ai import AIError, Completion, run_task
 from .ai.providers import PROVIDERS
-from .ai.providers.openai_compatible import check_base_url
+from .ai.providers.openai_compatible import as_openai, check_base_url
 from .ai.tasks import TASKS, ClassifyFeedback, FeedbackSorted
-from .models import AIRun, PlacementFeedback, PublishedPlacement
+from .models import AIRun, InventoryCategory, PlacementFeedback, PublishedPlacement
 from .tests_planning import PlanningBase
 
 GOOD = {"category": "vil_bytte", "urgency": "vanlig", "summary": "Vil bytte til Helse.", "wished_oppgave": "helse", "suggestion": "Flytt til Helse."}
@@ -175,7 +176,7 @@ class SettingsApiTests(AIBase):
         anthropic = next(p for p in data["providers"] if p["key"] == "anthropic")
         self.assertFalse(anthropic["configured"])
         self.assertEqual(anthropic["api_key_variable"], "ANTHROPIC_API_KEY")
-        self.assertEqual([t["name"] for t in data["tasks"]], ["classify_feedback", "sort_donor_message", "draft_donor_reply", "draft_donor_thanks", "plan_signup_message", "draft_volunteer_reply", "research_artist"])
+        self.assertEqual([t["name"] for t in data["tasks"]], ["classify_feedback", "sort_donor_message", "draft_donor_reply", "draft_donor_thanks", "plan_signup_message", "draft_volunteer_reply", "research_artist", "identify_inventory_photo"])
         self.assertTrue(data["tasks"][0]["data_sent"])
 
     def test_saves_a_choice_and_rejects_nonsense(self):
@@ -367,3 +368,70 @@ class AnthropicProviderTests(SimpleTestCase):
         self.assertEqual(err.code, "provider_error")
         self.assertIn("ANTHROPIC_API_KEY", err.message)
         self.assertEqual(self.call(error=anthropic.APIConnectionError(request=request))[0].code, "provider_error")
+
+
+@override_settings(ANTHROPIC_API_KEY="test-key")
+class InventoryPhotoTests(AIBase):
+    def setUp(self):
+        super().setUp()
+        self.books = InventoryCategory.objects.create(name="Bøker")
+        self.cook_books = InventoryCategory.objects.create(name="Kokebøker")
+        self.event.is_active = True
+        self.event.save()
+        self.client.force_authenticate(user=self.kari)
+
+    def identify(self, category="kokebøker"):
+        seen = {}
+
+        def complete(**kwargs):
+            seen.update(kwargs)
+            return Completion({"category": category, "description": " Tre kokebøker ", "quantity": 3}, kwargs["model"], 900, 40)
+
+        photo = SimpleUploadedFile("item.jpg", b"picture", content_type="image/jpeg")
+        with mock.patch.object(PROVIDERS["anthropic"], "complete_json", side_effect=complete):
+            response = self.client.post("/api/inventory/identify/", {"photo": photo}, format="multipart")
+        self.assertEqual(response.status_code, 200)
+        return response.json(), seen
+
+    def test_the_ai_gets_the_categories_and_picks_one_of_them(self):
+        self.use()
+        answer, sent = self.identify()
+        self.assertEqual(
+            answer,
+            {"category_id": self.cook_books.id, "category_guess": "Kokebøker", "description_guess": "Tre kokebøker", "quantity_guess": 3},
+        )
+        image, text = sent["user"]
+        self.assertEqual((image["type"], image["source"]["media_type"], image["source"]["data"]), ("image", "image/jpeg", "cGljdHVyZQ=="))
+        self.assertIn("- Bøker\n- Kokebøker", text["text"])
+        self.assertEqual((sent["model"], sent["timeout"], sent["retries"]), ("claude-haiku-4-5-20251001", 20.0, 0))
+        self.assertTrue(AIRun.objects.get(event=self.event, task="identify_inventory_photo").ok)
+
+    def test_a_category_that_is_not_in_the_list_is_left_open(self):
+        self.use()
+        answer, _ = self.identify(category="Møbler")
+        self.assertEqual((answer["category_id"], answer["category_guess"]), (None, ""))
+
+    def test_the_model_chosen_for_the_event_is_used(self):
+        self.use(model="claude-haiku-5-5")
+        _, sent = self.identify()
+        self.assertEqual(sent["model"], "claude-haiku-5-5")
+
+    def test_nothing_is_sent_when_ai_is_off(self):
+        answer, sent = self.identify()
+        self.assertEqual((answer, sent), ({}, {}))
+        self.assertEqual(AIRun.objects.count(), 0)
+
+    def test_a_failing_service_leaves_the_form_empty(self):
+        self.use()
+        photo = SimpleUploadedFile("item.jpg", b"picture", content_type="image/jpeg")
+        with mock.patch.object(PROVIDERS["anthropic"], "complete_json", side_effect=AIError("provider_error", "Nede.")):
+            response = self.client.post("/api/inventory/identify/", {"photo": photo}, format="multipart")
+        self.assertEqual((response.status_code, response.json()), (200, {}))
+
+    def test_an_openai_compatible_service_gets_the_picture_in_its_own_form(self):
+        blocks = TASKS["identify_inventory_photo"].user({"data": "abc", "media_type": "image/png", "categories": {"Leker": 1}})
+        self.assertEqual(
+            as_openai(blocks),
+            [{"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}}, {"type": "text", "text": "Kategorier:\n- Leker"}],
+        )
+        self.assertEqual(as_openai("bare tekst"), "bare tekst")

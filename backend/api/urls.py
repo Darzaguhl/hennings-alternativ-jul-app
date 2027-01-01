@@ -118,7 +118,7 @@ urlpatterns = [
     path('metrics/oppgave-history/', oppgave_history, name='oppgave-history'),
 
     # Best-effort AI suggestion for a donated-item photo -- see
-    # api.vision.identify_item. Doesn't save anything; the actual record
+    # api.ai.tasks.IdentifyInventoryPhoto. Doesn't save anything; the actual record
     # is created via POST inventory-items/ below.
     path('inventory/identify/', identify_inventory_photo, name='inventory-identify'),
 
