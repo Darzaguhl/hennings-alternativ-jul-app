@@ -37,6 +37,14 @@
       "expo-secure-store",
       "expo-notifications",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Appen bruker bildene dine når du velger et profilbilde.",
+          "cameraPermission": "Appen bruker kameraet til profilbilde, innsjekk og bilder til lageret.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-local-authentication",
         {
           "faceIDPermission": "Appen bruker Face ID for \u00e5 l\u00e5se opp innsjekkingskoden."

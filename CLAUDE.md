@@ -136,8 +136,8 @@ the admin dashboard.
   attaches the `Authorization: Bearer` header, and — on a 401 — transparently
   refreshes the access token and retries the request once before giving up.
   Only `AuthContext.tsx` calls the API with the global `fetch`; every
-  screen/component below it uses `apiFetch` (`lager.tsx` uses `fetch` on web only
-  to read a local photo back).
+  screen/component below it uses `apiFetch` (`utils/appendPhoto.ts` uses `fetch` on
+  web only to read a local picture back).
 - **Token storage is platform-split**: native (iOS/Android) uses
   `expo-secure-store` (Keychain/Keystore-backed); web (`expo start --web`,
   used for local testing) falls back to `AsyncStorage`, since there's no
@@ -164,8 +164,12 @@ the admin dashboard.
   address, birthdate or `about`; everyone else only themselves. The exception is the
   check-in search (`/api/users/?door=1`, any role): every name and e-mail, nothing else. `UserSerializer` is embedded broadly (participants, leaders, pool,
   assignments) and blanks everything but the name for a viewer who may not see that
-  person. Phone, address, birthdate, `about`, `participation_years` and the photo
-  live only on `MeSerializer` (see `UserViewSet.get_serializer_class`). A new
+  person. Phone, address, birthdate, `about` and `participation_years`
+  live only on `MeSerializer` (see `UserViewSet.get_serializer_class`). The profile
+  picture is on `UserSerializer` and left out for a viewer who may not see the
+  person; those on an oppgave also get their oppgaveleder's (`leader_cards`). Anyone
+  may upload their own, an admin may only remove one (`photos.py`), and initials
+  (two at most) stand in (`components/Avatar.tsx`). A new
   personal field goes on `MeSerializer`, not `UserSerializer`, and needs a decision
   on whether a team's leader may read it.
 - **`ShiftConflict` is admin-curated, not computed from time overlap.**

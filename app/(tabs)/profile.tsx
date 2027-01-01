@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { HotelCard } from "../../components/HotelCard";
 import ProfileCards from "../../components/ProfileCards";
+import ProfilePhoto from "../../components/ProfilePhoto";
 import { Button, Card, Screen, text } from "../../components/ui/kit";
 import { colors, theme } from "../../constants/theme";
 import { useAuth } from "../../utils/AuthContext";
@@ -80,6 +81,7 @@ export default function ProfileScreen() {
 
   return (
     <Screen back title="Profil" subtitle={currentUser?.email}>
+      <ProfilePhoto />
       <ProfileCards />
       <Card>
         <Text style={text.label}>NAVN</Text>
