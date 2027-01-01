@@ -44,12 +44,11 @@ set instead, review that.
      access token — refresh tokens rotate and blacklist on use
      (`SIMPLE_JWT` in `backend/backend/settings.py`); reusing a stale
      one force-logs the user out on the next refresh.
-   - A field containing personal/contact data (phone, address,
-     birthdate, `about`, `experience_notes`, `participation_years` —
-     or anything similarly personal added later) must be on
-     `MeSerializer`, never on the broadly-embedded `UserSerializer` in
-     `backend/api/serializers.py`. `UserSerializer` is visible to any
-     other volunteer on the same shift.
+   - Who may see a person's details is decided in `backend/api/privacy.py`.
+     A new personal field (phone, address, birthdate, `about` and the like)
+     must be on `MeSerializer`, never on the broadly-embedded
+     `UserSerializer` in `backend/api/serializers.py`. A new endpoint that
+     returns people must not show more than `privacy.py` allows the viewer.
    - If `backend/api/models.py` changed, there should be a matching
      migration in `backend/api/migrations/` — check with `git diff
      --stat` and, if unsure, run `python3 manage.py makemigrations
@@ -68,8 +67,8 @@ set instead, review that.
 
 2. **Style/convention consistency**:
    - App code: functional components, hooks-based state (matches
-     existing `AuthContext.tsx`/`SettingsContext.tsx`/section
-     component style); TypeScript types/interfaces for API response
+     existing `AuthContext.tsx`/`EventContext.tsx`/section
+     component style, built from `components/ui/kit.tsx`); TypeScript types/interfaces for API response
      shapes rather than `any`; platform-specific code follows the
      existing `.web.ts`-suffix-file pattern (see `hooks/useColorScheme.web.ts`)
      rather than inline `Platform.OS` branching sprinkled everywhere —
@@ -84,10 +83,8 @@ set instead, review that.
      codebase leans heavily on docstring/comment rationale for model
      design choices — match that where a change adds similarly
      non-obvious behavior).
-   - New tests belong in `backend/api/tests.py`, in a class named for
-     the feature under test (e.g. `XSignupTests`-style), matching the
-     existing one-file convention — don't introduce a new `tests/`
-     package for a single addition.
+   - New tests belong in `backend/api/tests_<feature>.py` (or `tests.py`
+     beside the related ones), in a class named for the feature under test.
 
 3. **Scope creep** — does the diff do more than it says? Flag unrelated
    refactors, drive-by renames, dead code, or files touched that don't
@@ -100,8 +97,7 @@ set instead, review that.
 
 - Missing app-level automated tests — there is no app test suite
   (no Jest config), that's expected here, not a gap.
-- The 3 pre-existing lint problems on a clean checkout (1 error in
-  `components/CheckinSection.tsx`, 2 unused-var warnings) — only flag
+- The lint warnings a clean checkout already has (no errors) — only flag
   lint issues introduced by the diff itself.
 - No CI — there isn't one; recommending "add CI" is out of scope unless
   asked.
