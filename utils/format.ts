@@ -44,3 +44,10 @@ export const errorMessage = (body: any, fallback: string): string => {
   const first = body && Object.values(body)[0];
   return (Array.isArray(first) ? first[0] : (first as string)) ?? fallback;
 };
+
+// When a beskjed came, e.g. «fredag 24. desember kl. 14:05».
+export const sentLabel = (iso: string) => {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${dayLabel(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)} kl. ${clock(d)}`;
+};

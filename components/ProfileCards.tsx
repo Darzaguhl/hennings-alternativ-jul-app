@@ -5,6 +5,7 @@ import { useAuth } from "../utils/AuthContext";
 import { useEvent } from "../utils/EventContext";
 import { dayLabel, timeRange, todayIso } from "../utils/format";
 import type { History, Schedule } from "../utils/types";
+import { useMessages } from "../utils/useMessages";
 import VolunteerCard, { CardVakt } from "./VolunteerCard";
 import { Button, Card, text } from "./ui/kit";
 
@@ -36,7 +37,7 @@ const vaktForCard = (schedule: Schedule | null): CardVakt | null => {
   return next ? { label: "NESTE VAKT", oppgave: next.shift_title, detail: dayLabel(next.date) } : null;
 };
 
-// «Frivilligkortet» and «Julene dine», on the profile.
+// «Beskjeder», «Frivilligkortet» and «Julene dine», on the profile.
 export default function ProfileCards() {
   const { apiFetch, currentUser } = useAuth();
   const { event, isLeader } = useEvent();
@@ -44,6 +45,7 @@ export default function ProfileCards() {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [history, setHistory] = useState<History | null>(null);
   const [showCard, setShowCard] = useState(false);
+  const { data: messages } = useMessages();
 
   // Both are niceties: without an answer the card has only the name, and the history is left out.
   const load = useCallback(async () => {
@@ -69,6 +71,16 @@ export default function ProfileCards() {
 
   return (
     <>
+      <Card>
+        <Text style={text.label}>BESKJEDER</Text>
+        <Text style={text.muted}>
+          {messages?.unread
+            ? `${messages.unread} ${messages.unread === 1 ? "ny beskjed" : "nye beskjeder"}.`
+            : "Det du har fått beskjed om, på ett sted."}
+        </Text>
+        <Button label="Se beskjedene" variant="secondary" onPress={() => router.push("/beskjeder")} />
+      </Card>
+
       {event ? (
         <>
           <Card>

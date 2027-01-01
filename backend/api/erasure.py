@@ -29,6 +29,7 @@ from .models import (
     Membership,
     PasswordSetupToken,
     FloorRequest,
+    Message,
     PlacementFeedback,
     PlanLink,
     PublishedPlacement,
@@ -68,6 +69,7 @@ def erase_user(user):
         SocialIdentity.objects.filter(user=user).delete()
         PushDevice.objects.filter(user=user).delete()
         PublishedPlacement.objects.filter(user=user).delete()
+        Message.objects.filter(user=user).delete()
         PlacementFeedback.objects.filter(user=user).delete()
         FloorRequest.objects.filter(Q(user=user) | Q(mate=user)).delete()  # may hold what they wrote
         PlanLink.objects.filter(user=user).delete()

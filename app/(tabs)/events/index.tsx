@@ -14,6 +14,7 @@ import { dayLabel, errorMessage, timeRange, todayIso } from "../../../utils/form
 import type { Schedule, ScheduleEntry } from "../../../utils/types";
 import { useAuth } from "../../../utils/AuthContext";
 import { useFloor } from "../../../utils/useFloor";
+import { useMessages } from "../../../utils/useMessages";
 
 // The viewer's signups, one group per vakt, in time order.
 const byShift = (entries: ScheduleEntry[]) => {
@@ -80,18 +81,22 @@ export default function TodayScreen() {
 
   // The vakter running now, asked again while the screen is open. A new oppgave there means the rest is old too.
   const { vakter: floorVakter, reload: reloadFloor } = useFloor(event?.id);
+  const { data: messages, reload: reloadMessages } = useMessages();
+  const unread = messages?.unread ?? 0;
+  const newest = messages?.messages.find((m) => m.unread);
   const placements = floorVakter.map((v) => `${v.shift}:${v.slot}`).join();
   const seen = useRef(placements);
   useEffect(() => {
     if (seen.current === placements) return;
     seen.current = placements;
     load();
-  }, [placements, load]);
+    reloadMessages();
+  }, [placements, load, reloadMessages]);
 
   const refresh = useCallback(async () => {
     await reload();
-    await Promise.all([load(), reloadFloor()]);
-  }, [reload, load, reloadFloor]);
+    await Promise.all([load(), reloadFloor(), reloadMessages()]);
+  }, [reload, load, reloadFloor, reloadMessages]);
 
   const today = todayIso();
   // A vakt that runs past midnight is still «today» while it is on.
@@ -103,6 +108,16 @@ export default function TodayScreen() {
   return (
     <Screen title="I dag" subtitle={dayLabel(today)} onRefresh={refresh} updatedAt={updatedAt}>
       {error || scheduleError ? <Text style={text.error}>{error ?? scheduleError}</Text> : null}
+      {newest ? (
+        <Card style={styles.highlight}>
+          <Text style={text.label}>{unread === 1 ? "NY BESKJED" : `${unread} NYE BESKJEDER`}</Text>
+          <Text style={text.strong}>{newest.title}</Text>
+          <Text style={text.muted} numberOfLines={3}>
+            {newest.body}
+          </Text>
+          <Button label="Les" onPress={() => router.push("/beskjeder")} />
+        </Card>
+      ) : null}
       {loading || (event && !schedule && !scheduleError) ? (
         <ActivityIndicator color={theme.primary} />
       ) : !event ? (

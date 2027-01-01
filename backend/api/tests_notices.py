@@ -9,15 +9,20 @@ from .models import Assignment, Event
 from .tests_planning import PlanningBase
 
 
+def told_about_a_vakt(case):
+    """An active event with a vakt the day after tomorrow, where Kari has been told her oppgave."""
+    case.shift.date = timezone.localdate() + datetime.timedelta(days=2)
+    case.shift.save()
+    Event.objects.filter(pk=case.event.pk).update(is_active=True)
+    case.event.refresh_from_db()
+    Assignment.objects.create(oppgave_slot=case.kitchen, user=case.kari)
+    publishing.publish(case.event, case.admin)  # Kari has been told; nobody else
+
+
 class NoticeTests(PlanningBase):
     def setUp(self):
         super().setUp()
-        self.shift.date = timezone.localdate() + datetime.timedelta(days=2)
-        self.shift.save()
-        Event.objects.filter(pk=self.event.pk).update(is_active=True)
-        self.event.refresh_from_db()
-        Assignment.objects.create(oppgave_slot=self.kitchen, user=self.kari)
-        publishing.publish(self.event, self.admin)  # Kari has been told; nobody else
+        told_about_a_vakt(self)
 
     def change(self, method, path, body=None):
         """Make the change with the e-mails sent at once and captured."""

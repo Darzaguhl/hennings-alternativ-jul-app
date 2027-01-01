@@ -265,3 +265,18 @@ export interface LiveLog {
   log: LogEntry[];
   incident_kinds: { value: string; label: string }[];
 }
+
+// «Beskjeder»: what has been sent to the volunteer, newest first.
+export interface Message {
+  id: number;
+  title: string;
+  body: string;
+  kind: string;
+  created_at: string;
+  unread: boolean;
+}
+
+export interface Messages {
+  unread: number;
+  messages: Message[];
+}

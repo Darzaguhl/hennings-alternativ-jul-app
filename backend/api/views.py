@@ -81,6 +81,7 @@ from .models import (
     InventoryCategory,
     InventoryItem,
     Membership,
+    Message,
     OppgaveSlot,
     PasswordSetupToken,
     Shift,
@@ -1082,6 +1083,31 @@ class UserViewSet(viewsets.ModelViewSet):
                 "signup_history": signup_log.history(person) if is_admin or person == request.user else [],
             }
         )
+
+    @action(detail=False, methods=["get"], url_path="me/messages")
+    def my_messages(self, request):
+        """«Beskjeder»: the newest messages sent to the signed-in person. Only one's own."""
+        mine = Message.objects.filter(user=request.user)
+        return Response({
+            "unread": mine.filter(read_at__isnull=True).count(),
+            "messages": [
+                {
+                    "id": m.pk, "title": m.title, "body": m.body, "kind": m.kind,
+                    "created_at": m.created_at, "unread": m.read_at is None,
+                }
+                for m in mine.order_by("-id")[:100]
+            ],
+        })
+
+    @action(detail=False, methods=["post"], url_path="me/messages/read")
+    def read_my_messages(self, request):
+        """One has seen the list: {up_to: id}, the newest shown, so that one arriving meanwhile stays new."""
+        up_to = request.data.get("up_to")
+        if type(up_to) is not int or not 0 < up_to < 2**62:
+            return Response({"detail": "up_to må være et tall."}, status=status.HTTP_400_BAD_REQUEST)
+        mine = Message.objects.filter(user=request.user, read_at__isnull=True)
+        mine.filter(pk__lte=up_to).update(read_at=timezone.now())
+        return Response({"unread": mine.count()})
 
     @action(detail=False, methods=["get"], url_path="me/history")
     def my_history(self, request):

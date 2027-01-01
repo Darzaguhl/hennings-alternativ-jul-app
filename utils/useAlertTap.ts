@@ -3,11 +3,15 @@ import { useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Platform } from "react-native";
 
-// Where a tap on each kind of alert goes: Drift for what a leader answers, «I dag» for one's own answer.
-const TARGETS: Record<string, "/drift" | "/events"> = {
+// Where a tap on each kind of alert goes: Drift for what a leader answers, «I dag» for one's own answer and
+// new oppgave, and «Beskjeder» where the alert is only the start of the message.
+const TARGETS: Record<string, "/drift" | "/events" | "/beskjeder"> = {
   incident: "/drift",
   floor_request: "/drift",
   floor_answer: "/events",
+  help_move: "/events",
+  placement: "/beskjeder",
+  drive: "/beskjeder",
 };
 
 /** A tap on an alert opens the screen it is about. */
