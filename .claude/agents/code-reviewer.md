@@ -35,7 +35,7 @@ set instead, review that.
 1. **Bugs** — logic errors, unhandled fetch failures, wrong permission
    checks, migration/model drift. Specifically for this repo:
    - Any new API call from the app should go through `apiFetch` (from
-     `useAuth()` in `app/AuthContext.tsx`), not a raw `fetch` — a raw
+     `useAuth()` in `utils/AuthContext.tsx`), not a raw `fetch` — a raw
      `fetch` skips the Authorization header and the automatic
      401-refresh-and-retry. `AuthContext.tsx` itself is the one
      legitimate exception.

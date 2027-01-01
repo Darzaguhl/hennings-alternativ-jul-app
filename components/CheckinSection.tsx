@@ -11,7 +11,7 @@ import {
   View,
 } from "react-native";
 import { theme } from "../constants/theme";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { clock, errorMessage } from "../utils/format";
 import type { Shift } from "../utils/types";
 import { Badge, Button, Card, text } from "./ui/kit";

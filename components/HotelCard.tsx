@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { colors, theme } from "../constants/theme";
 import { dayLabel, errorMessage } from "../utils/format";
 import { Button, Card, text } from "./ui/kit";

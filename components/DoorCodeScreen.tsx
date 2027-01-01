@@ -14,7 +14,7 @@ import {
   View,
 } from "react-native";
 import QRCode from "react-native-qrcode-svg";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { colors, theme } from "../constants/theme";
 import { Button } from "./ui/kit";
 

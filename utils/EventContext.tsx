@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "./AuthContext";
 import type { AppEvent, Shift } from "./types";
 
 interface EventState {

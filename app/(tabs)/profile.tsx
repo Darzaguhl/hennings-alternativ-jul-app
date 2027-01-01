@@ -4,7 +4,7 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import { HotelCard } from "../../components/HotelCard";
 import { Button, Card, Screen, text } from "../../components/ui/kit";
 import { colors, theme } from "../../constants/theme";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 export default function ProfileScreen() {
   const { logout, currentUser, apiFetch, refreshCurrentUser } = useAuth();

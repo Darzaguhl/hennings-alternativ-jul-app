@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { theme } from "../constants/theme";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 
 interface TeamMember {
   id: number;

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { colors, fonts, theme } from "../constants/theme";
 import { errorMessage } from "../utils/format";
 import { Button, text } from "./ui/kit";

@@ -94,7 +94,6 @@ app/                     Expo Router screens (file-based routing)
   index.tsx                Landing/redirect screen
   login.tsx                 Email+password login
   set-password.tsx           In-app equivalent of the website's set-password page
-  AuthContext.tsx             Auth state, token storage, apiFetch() — see Conventions
   SettingsContext.tsx          Local-only display prefs (time/date format), AsyncStorage-backed
   (tabs)/                       Tab navigator
     _layout.tsx
@@ -104,6 +103,8 @@ app/                     Expo Router screens (file-based routing)
 components/                Section components used by app/(tabs)/events, plus shared ui/
   VakterSection.tsx, OppgaverSection.tsx, PoolSection.tsx, CheckinSection.tsx
   ui/                       Cross-platform primitives (icon symbol, tab bar background)
+utils/
+  AuthContext.tsx           Auth state, token storage, apiFetch() — see Conventions
 constants/                Colors/theme tokens
 hooks/                    useColorScheme (+ .web variant), useThemeColor
 assets/                   Icons, splash image, fonts
@@ -131,7 +132,7 @@ backend/
 
 ## Key conventions
 
-- **App→API calls go through `apiFetch` from `useAuth()`** (`app/AuthContext.tsx`),
+- **App→API calls go through `apiFetch` from `useAuth()`** (`utils/AuthContext.tsx`),
   not a raw `fetch`. It resolves relative paths against `API_BASE_URL`,
   attaches the `Authorization: Bearer` header, and — on a 401 — transparently
   refreshes the access token and retries the request once before giving up.
@@ -284,7 +285,7 @@ emails) for whichever environment it's running in.
 
 **Push notifications** go out through Expo's push service (`backend/api/push.py`)
 and only when the backend has `PUSH_ENABLED=1`; local runs and tests never send.
-The app (`utils/push.ts`, called from `app/AuthContext.tsx` after login) registers
+The app (`utils/push.ts`, called from `utils/AuthContext.tsx` after login) registers
 its Expo push token at `/api/push-token/`. Getting a token needs an Expo project
 id (`expo.extra.eas.projectId` in `app.json`, from `eas init`) and a real build
 with push credentials; without them the app simply doesn't register, and nothing
@@ -304,7 +305,7 @@ commit, push, open a PR; don't push straight to `main`.
   leftovers from someone once running `python3 -m venv .` from the repo
   root instead of from inside `backend/`. Always `cd backend` first.
 - **`API_BASE_URL` in the app is a hardcoded constant in
-  `app/AuthContext.tsx`**, not an env-driven/build-time-swapped value like
+  `utils/AuthContext.tsx`**, not an env-driven/build-time-swapped value like
   the website's `js/config.js`. To point the app at a local backend for
   testing, edit that constant directly, test, then **revert it** before
   committing — there's no separate local-vs-prod config file to isolate the

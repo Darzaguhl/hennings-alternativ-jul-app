@@ -13,7 +13,7 @@ import {
   ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useAuth } from "../../app/AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 import { colors, fonts, theme } from "../../constants/theme";
 import { useEvent } from "../../utils/EventContext";
 import { clock, initials } from "../../utils/format";

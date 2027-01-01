@@ -8,7 +8,7 @@ import { TAB_BAR_SPACE, text } from "../../components/ui/kit";
 import { fonts, theme } from "../../constants/theme";
 import { useEvent } from "../../utils/EventContext";
 import { errorMessage } from "../../utils/format";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 // The 3D map of the house, opening on one's own oppgave once it is published. The page comes from the server and is only looked at here;
 // it is planned on the dashboard. It gets no login: what it needs is already in it.
