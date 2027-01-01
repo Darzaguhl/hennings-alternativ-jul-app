@@ -6,13 +6,13 @@ import {
   Alert,
   AppState,
   Modal,
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import QRCode from "react-native-qrcode-svg";
 import { useAuth } from "../utils/AuthContext";
 import { colors, theme } from "../constants/theme";
