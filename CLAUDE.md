@@ -2,9 +2,9 @@
 
 Volunteer-facing mobile app (Expo/React Native) and its Django REST API,
 in one repo, for a 56-year-old Oslo Christmas charity's shift/oppgave
-(task) management. Everything here is used by volunteers and event admins
-who've already registered — first-time public signup happens on a separate
-website repo, which links to the API this backend exposes.
+(task) management. The app is for volunteers and leaders who already have an
+account. The backend also serves the public website's signup and «Min side»,
+the admin dashboard and the shared screens at the event (door, wall, MatServ).
 
 **Repo name gotcha:** the npm package is named `qr_app` and there is a
 separate, stale GitHub repo literally called `qr_app` (`Darzaguhl/qr_app`,
@@ -17,7 +17,7 @@ matches.
 How all the parts fit together: [docs/architecture.md](docs/architecture.md).
 
 Related repos (not in this checkout):
-- Public website (registration form, no login) — separate static-site repo.
+- Public website (signup, and «Min side» where volunteers log in) — separate static-site repo.
 - Admin dashboard (React/Vite) — separate repo, reachable via
   `ADMIN_DASHBOARD_URL`; this backend builds invite-email links to it.
 
@@ -67,7 +67,7 @@ python3 manage.py migrate
 DJANGO_SECRET_KEY=dev python3 manage.py runserver 8000
 ```
 
-Run the test suite (over 600 tests, ~15 s, all passing on a clean checkout; a fast password
+Run the test suite (about 1250 tests, under a minute, all passing on a clean checkout; a fast password
 hasher is used for tests only, see the end of `backend/settings.py`):
 
 ```bash
@@ -89,46 +89,45 @@ uses (env var with a documented-unsafe-for-prod fallback).
 ## Folder structure
 
 ```
-app/                     Expo Router screens (file-based routing)
-  _layout.tsx             Root layout — wraps everything in AuthProvider/SettingsProvider
-  index.tsx                Landing/redirect screen
-  login.tsx                 Email+password login
-  set-password.tsx           In-app equivalent of the website's set-password page
-  SettingsContext.tsx          Local-only display prefs (time/date format), AsyncStorage-backed
-  (tabs)/                       Tab navigator
-    _layout.tsx
-    profile.tsx
-    qrcode.tsx                   Shows the volunteer's own check-in QR code
-    events/index.tsx              Main event screen: vakter, oppgaver, pool, check-in sections
-components/                Section components used by app/(tabs)/events, plus shared ui/
-  VakterSection.tsx, OppgaverSection.tsx, PoolSection.tsx, CheckinSection.tsx
-  ui/                       Cross-platform primitives (icon symbol, tab bar background)
-utils/
-  AuthContext.tsx           Auth state, token storage, apiFetch() — see Conventions
-constants/                Colors/theme tokens
-hooks/                    useColorScheme (+ .web variant), useThemeColor
-assets/                   Icons, splash image, fonts
+app/                        Expo Router screens (file-based routing)
+  _layout.tsx                 Root layout: fonts, splash screen, AuthProvider
+  index.tsx                   Splash, then «I dag» or login
+  login.tsx                   E-mail and password, or social sign-in
+  set-password.tsx            In-app equivalent of the website's set-password page
+  complete-profile.tsx        Asked once after a first social sign-in
+  (tabs)/                     Signed-in screens; wraps them in EventProvider
+    events/index.tsx            «I dag»: one's own vakter and oppgaver, check-in
+    vakter.tsx                  «Vakter»: sign up, choices in priority, asking to be taken off
+    team.tsx                    «Team»: a leader's own people (tab only for oppgave leaders)
+    drift.tsx                   «Drift»: bemanning nå, «Hent hjelp», hendelser, check-in code, pool
+    profile.tsx                 Profile, Frivilligkortet, «Julene dine», hotel, «Slett konto»
+    historie.tsx, kart.tsx, lager.tsx   «Julene dine», the house map, photographing a gift
+components/                 Sections used by the screens; ui/kit.tsx has the shared pieces
+                            (Screen, Card, Button, Badge, EmptyState, text styles)
+utils/                      AuthContext (login, apiFetch), EventContext (active event and what
+                            the viewer may see), useLive (the running vakter), push,
+                            useAlertTap, types, format, tagColours
+constants/theme.ts          The palette and fonts
+assets/                     Icons, splash image, fonts
+docs/                       architecture.md, azure-login-setup.md
 backend/
-  manage.py
-  requirements.txt
-  backend/                 Django project package: settings.py, urls.py, wsgi.py, asgi.py
-  api/                       The one Django app. Everything lives here:
-    models.py                 Skill, User, Event, Membership, Invite,
-                                PasswordSetupToken, QRCode, Shift, OppgaveSlot,
-                                ShiftSignup, ShiftConflict, X1Signup,
-                                EventCheckIn, Assignment
-    serializers.py
-    views.py                   ViewSets + a handful of function-based views
-                                 (public_event, accept_invite, set_password, ...)
-    urls.py                    DRF router + explicit paths, see its own comments
-                                 for which endpoints are public vs authenticated
-    auth_backends.py            EmailBackend — login by email instead of username
-    email.py                     Resend integration (invite + password-setup emails)
-    throttling.py                 Per-endpoint DRF throttle scopes
-    admin.py
-    tests.py                      ~2700 lines, one file, Django TestCase/APITestCase classes
+  manage.py, requirements.txt, gunicorn.conf.py
+  backend/                  Django project package: settings.py, urls.py, wsgi.py, asgi.py
+  api/                      The one Django app. models.py, serializers.py, views.py and
+                            urls.py are the core; most features have a module of their own
+                            (live, help, incidents, placement, publishing, work, matserv,
+                            crm*, donor_*, signup_mail, ...) whose docstring says what it is
+    ai/                       Everything that asks an AI (see Conventions)
+    privacy.py                Who may see whose details
+    tests.py, tests_*.py      Django TestCase/APITestCase classes, mostly a file per feature
     migrations/
 ```
+
+Left over from the Expo starter and not part of the app's screens: `components/ExternalLink.tsx`,
+`HelloWave.tsx`, `ThemedText.tsx`, `ThemedView.tsx` (the last two only on the not-found page),
+`hooks/` and `constants/Colors.ts`. Build new UI from `ui/kit.tsx` and `constants/theme.ts`.
+The app is for what happens at the event; setting up arrangement, vakter and oppgaver belongs in
+the admin dashboard.
 
 ## Key conventions
 
@@ -136,8 +135,9 @@ backend/
   not a raw `fetch`. It resolves relative paths against `API_BASE_URL`,
   attaches the `Authorization: Bearer` header, and — on a 401 — transparently
   refreshes the access token and retries the request once before giving up.
-  Only `AuthContext.tsx` itself calls the global `fetch` directly; every
-  screen/component below it uses `apiFetch`.
+  Only `AuthContext.tsx` calls the API with the global `fetch`; every
+  screen/component below it uses `apiFetch` (`lager.tsx` uses `fetch` on web only
+  to read a local photo back).
 - **Token storage is platform-split**: native (iOS/Android) uses
   `expo-secure-store` (Keychain/Keystore-backed); web (`expo start --web`,
   used for local testing) falls back to `AsyncStorage`, since there's no
@@ -149,30 +149,34 @@ backend/
   `BLACKLIST_AFTER_ROTATION`). Any client-side refresh flow must persist the
   *new* refresh token returned from `/api/token/refresh/`, not just the new
   access token — reusing the old refresh token after rotation fails and
-  force-logs the user out. `apiFetch`'s refresh-and-retry logic already does
-  this correctly; mirror it if you add another token-refresh call site.
+  force-logs the user out. So does refreshing twice at once: every request that
+  gets a 401 shares one renewal (`renewAccess` in `AuthContext.tsx`), so don't
+  add a second place that calls `/api/token/refresh/`. Only a refusal logs out;
+  no network or a 429/502/503/504 keeps the login.
 - **Login is by email**, via a custom `EmailBackend` (`auth_backends.py`)
   layered in front of the default `ModelBackend` — the latter is kept only
   so Django admin's username-based login keeps working. `POST /api/token/`
-  expects `email`/`password`, not `username`/`password`.
-- **`MeSerializer` vs `UserSerializer` privacy split** (in `serializers.py`):
-  `UserSerializer` is embedded broadly — shift participants, leaders, pool
-  entries, assignments — anywhere another volunteer on the same shift can
-  see it. It must never carry personal fields (phone, address, birthdate,
-  `about`, `experience_notes`, `participation_years`). Those live only on
-  `MeSerializer`, used solely where the viewer is already gated to "your own
-  data" or "an admin/staff/roster-viewer" — see
-  `UserViewSet.get_serializer_class`. Adding a new personal field means
-  adding it to `MeSerializer`, not `UserSerializer`.
+  expects `email`/`password`, not `username`/`password`. The app also offers
+  sign-in through Microsoft Entra External ID (`social.py`, `social_views.py`)
+  when the server says it is set up; see [docs/azure-login-setup.md](docs/azure-login-setup.md).
+- **Who sees what about a person is decided in `privacy.py`.** Eiere, admins and
+  check-in staff see everyone; ledere see name, phone and e-mail but not address,
+  birthdate or `about`; an oppgave leader sees their own team; everyone else only
+  themselves. `UserSerializer` is embedded broadly (participants, leaders, pool,
+  assignments) and blanks everything but the name for a viewer who may not see that
+  person. Phone, address, birthdate, `about`, `participation_years` and the photo
+  live only on `MeSerializer` (see `UserViewSet.get_serializer_class`). A new
+  personal field goes on `MeSerializer`, not `UserSerializer`, and needs a decision
+  on whether ledere may read it.
 - **`ShiftConflict` is admin-curated, not computed from time overlap.**
   Two shifts can legitimately overlap in time and still be a fine
   combination (see the model's docstring) — don't "simplify" conflict logic
   back into a time-range comparison.
 - **`X1Signup` eligibility is validated once, at creation** (in
-  `X1SignupViewSet.perform_create`: ≥3 distinct signed-up shifts, ≥2 of them
-  with `vakt_number` in 5–10) — it is *not* re-validated if the volunteer
-  later withdraws one of the underlying shift signups. That's intentional,
-  not a bug to "fix."
+  `X1SignupViewSet.perform_create`, with the numbers set per event: `x1_min_shifts`,
+  `x1_min_core_shifts`, `x1_core_first`, `x1_core_last`; default at least 3 vakter,
+  2 of them vakt 5–10) — it is *not* re-validated if the volunteer later withdraws
+  one of the underlying shift signups. That's intentional, not a bug to "fix."
 - **`Event.year_label`** is the one shared way to group history/participation
   by year (falls back to the event's title when it has no `date` set). Reuse
   it — don't reimplement year-grouping logic elsewhere; multiple places
@@ -216,13 +220,20 @@ backend/
   endpoint over plain HTTPS) and model are per-event settings, chosen in the
   dashboard (Arrangement → AI); **keys only in env vars** (`ANTHROPIC_API_KEY`,
   `AI_OPENAI_COMPATIBLE_API_KEY`), never in the database. Rules every task follows:
-  send no names, e-mail or phone; treat the volunteer's text as data inside tags
-  (the prompt says so); the AI only suggests and never changes anything; runs are
-  logged (`AIRun`: task, provider, model, tokens, outcome) without the text. A new
+  send as little as will do and list it in `data_sent`; treat other people's text as
+  data inside tags (the prompt says so); runs are logged (`AIRun`: task, provider,
+  model, tokens, outcome) without the text. Some tasks do send personal data: the
+  mail tasks send the message text (which may hold names and contact details the
+  sender wrote) and sometimes a first name or the giver's name, the artist lookup
+  sends the act's name, and the lager photo sends the picture. The AI suggests and a
+  person acts, with one exception: where an event sets signup mail to «selvstendig»,
+  `signup_mail.py` carries out clear avmeldinger and single swaps itself (told to the
+  volunteer, and undoable). A new
   provider is one file in `ai/providers/` plus its entry in `PROVIDERS`. The base
   address of an OpenAI-compatible provider is checked (https, public address only)
-  because the server makes the request. Used so far by volunteer feedback
-  (`api/feedback.py`, `PlacementFeedback`, the queue in Planlegging).
+  because the server makes the request. Used by volunteer feedback (`feedback.py`),
+  the donor and signup inbox (`donor_inbox.py`, `signup_mail.py`), the artist lookup
+  (`artist_lookup.py`) and the lager photo (`views.py`).
 
 - **«Min plan» links (`api/plan_link.py`, `PlanLink`).** Each «Din plassering» e-mail
   carries a secret link to the website's `min-plan.html#<token>` (the token is in the
@@ -304,18 +315,15 @@ commit, push, open a PR; don't push straight to `main`.
   `bin/`, `lib/`, `.venv/`, and `pyvenv.cfg` entries at the top level —
   leftovers from someone once running `python3 -m venv .` from the repo
   root instead of from inside `backend/`. Always `cd backend` first.
-- **`API_BASE_URL` in the app is a hardcoded constant in
-  `utils/AuthContext.tsx`**, not an env-driven/build-time-swapped value like
-  the website's `js/config.js`. To point the app at a local backend for
-  testing, edit that constant directly, test, then **revert it** before
-  committing — there's no separate local-vs-prod config file to isolate the
-  change.
+- **The app talks to preprod unless told otherwise.** `API_BASE_URL` in
+  `utils/AuthContext.tsx` defaults to the preprod API; set
+  `EXPO_PUBLIC_API_BASE_URL` to use another, e.g.
+  `EXPO_PUBLIC_API_BASE_URL=http://localhost:8000 npm run web`.
 - **`backend/db.sqlite3` is gitignored** — a fresh clone has no database
   until you run `python3 manage.py migrate`.
 - **No CI.** Nothing runs tests/lint/typecheck automatically on push or PR —
   run `manage.py test api`, `npm run lint`, and `npx tsc --noEmit` yourself
-  before opening a PR.
-- **`api/tests.py` is one ~2700-line file**, not split per model/feature —
-  find the right `TestCase` class by name (they're descriptively named,
-  e.g. `X1SignupTests`, `RegistrationAndEmailLoginTests`) rather than
-  expecting a `tests/` package.
+  before opening a PR. (The one GitHub workflow only pings `/health/` to keep the
+  database awake.)
+- **Tests are spread over `api/tests.py` and many `api/tests_<feature>.py` files.**
+  Add to the feature's file, or start one; `manage.py test api` runs them all.
