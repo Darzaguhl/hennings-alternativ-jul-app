@@ -4,7 +4,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as validate_password_strength
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 
 from .models import (
     Assignment,
@@ -221,6 +222,16 @@ class EmailTokenObtainPairSerializer(TokenObtainPairSerializer):
     Resolved to a real user via EmailBackend (see AUTHENTICATION_BACKENDS)."""
 
     username_field = "email"
+
+
+class RefreshSerializer(TokenRefreshSerializer):
+    """simplejwt expects the account behind a refresh token to still exist, and answers 500 when the row is gone."""
+
+    def validate(self, attrs):
+        try:
+            return super().validate(attrs)
+        except get_user_model().DoesNotExist:
+            raise AuthenticationFailed("Innloggingen gjelder ikke lenger. Logg inn på nytt.", "no_active_account")
 
 
 class MembershipSerializer(serializers.ModelSerializer):
