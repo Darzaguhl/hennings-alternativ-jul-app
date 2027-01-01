@@ -1,8 +1,9 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
 import CheckinSection from "../../../components/CheckinSection";
+import NowControls from "../../../components/NowControls";
 import PlacementFeedback from "../../../components/PlacementFeedback";
 import VaktDetails from "../../../components/VaktDetails";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
@@ -11,6 +12,7 @@ import { useEvent } from "../../../utils/EventContext";
 import { dayLabel, errorMessage, timeRange, todayIso } from "../../../utils/format";
 import type { Schedule, ScheduleEntry } from "../../../utils/types";
 import { useAuth } from "../../../utils/AuthContext";
+import { useFloor } from "../../../utils/useFloor";
 
 // The viewer's signups, one group per vakt, in time order.
 const byShift = (entries: ScheduleEntry[]) => {
@@ -75,13 +77,25 @@ export default function TodayScreen() {
     [apiFetch, load]
   );
 
+  // The vakter running now, asked again while the screen is open. A new oppgave there means the rest is old too.
+  const { vakter: floorVakter, reload: reloadFloor } = useFloor(event?.id);
+  const placements = floorVakter.map((v) => `${v.shift}:${v.slot}`).join();
+  const seen = useRef(placements);
+  useEffect(() => {
+    if (seen.current === placements) return;
+    seen.current = placements;
+    load();
+  }, [placements, load]);
+
   const refresh = useCallback(async () => {
     await reload();
-    await load();
-  }, [reload, load]);
+    await Promise.all([load(), reloadFloor()]);
+  }, [reload, load, reloadFloor]);
 
   const today = todayIso();
-  const assignedToday = schedule?.assignments.filter((a) => a.date === today) ?? [];
+  // A vakt that runs past midnight is still «today» while it is on.
+  const assignedToday =
+    schedule?.assignments.filter((a) => a.date === today || floorVakter.some((v) => v.shift === a.shift)) ?? [];
   const upcoming = byShift(schedule?.signups.filter((s) => s.date >= today) ?? []);
   const [next, ...later] = upcoming;
 
@@ -102,9 +116,15 @@ export default function TodayScreen() {
             onResolved={load}
           />
 
-          {assignedToday.map((a) => (
+          {assignedToday.map((a) => {
+            const now = floorVakter.find((v) => v.shift === a.shift && v.slot === a.slot);
+            const resting = now?.request?.kind === "pause" && now.request.status === "approved";
+            return (
             <Card key={a.slot} style={styles.highlight}>
-              <Text style={text.label}>DIN OPPGAVE I DAG</Text>
+              <View style={styles.title}>
+                <Text style={text.label}>{now ? "NÅ" : "DIN OPPGAVE I DAG"}</Text>
+                {resting && <Badge label="På pause" tone="warning" />}
+              </View>
               <Text style={text.heading}>{a.skill_name}</Text>
               <Text style={text.muted}>
                 {a.shift_title} · {timeRange(a.start_time, a.end_time)}
@@ -144,8 +164,10 @@ export default function TodayScreen() {
                 instructions={a.instructions}
               />
               {stationError ? <Text style={text.error}>{stationError}</Text> : null}
+              {now && event ? <NowControls eventId={event.id} vakt={now} onChanged={reloadFloor} /> : null}
             </Card>
-          ))}
+            );
+          })}
           {schedule.checked_in_at && !assignedToday.some((a) => a.shift === schedule.current_shift?.id) && (
             <Card>
               <Text style={text.label}>DIN OPPGAVE I DAG</Text>
@@ -254,6 +276,7 @@ export default function TodayScreen() {
 
 const styles = StyleSheet.create({
   highlight: { borderColor: theme.accent, borderWidth: 2 },
+  title: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   row: { gap: 2 },
   leader: { flexDirection: "row", alignItems: "center", gap: 8 },

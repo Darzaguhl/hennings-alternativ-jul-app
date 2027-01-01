@@ -13,6 +13,7 @@ and not a side effect of erasing."""
 import logging
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
@@ -27,6 +28,7 @@ from .models import (
     Invite,
     Membership,
     PasswordSetupToken,
+    FloorRequest,
     PlacementFeedback,
     PlanLink,
     PublishedPlacement,
@@ -67,6 +69,7 @@ def erase_user(user):
         PushDevice.objects.filter(user=user).delete()
         PublishedPlacement.objects.filter(user=user).delete()
         PlacementFeedback.objects.filter(user=user).delete()
+        FloorRequest.objects.filter(Q(user=user) | Q(mate=user)).delete()  # may hold what they wrote
         PlanLink.objects.filter(user=user).delete()
         PasswordSetupToken.objects.filter(user=user).delete()
         Membership.objects.filter(user=user).delete()  # check-in staff access

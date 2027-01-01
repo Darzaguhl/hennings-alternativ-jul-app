@@ -4,7 +4,7 @@ import { colors, fonts, theme } from "../constants/theme";
 import { useAuth } from "../utils/AuthContext";
 import { dayLabel, errorMessage, timeRange } from "../utils/format";
 import { TAG_COLOURS } from "../utils/tagColours";
-import type { HelpAsk, LiveStation, LiveVakt } from "../utils/types";
+import type { FloorAsk, HelpAsk, LivePerson, LiveStation, LiveVakt } from "../utils/types";
 import { Badge, Button, Card, text } from "./ui/kit";
 
 const PRIORITY = { critical: 0, important: 1, reducible: 2 };
@@ -29,8 +29,8 @@ const standing = (vakt: LiveVakt) => {
 };
 
 /**
- * «Bemanning nå»: every oppgave of the vakt that is running, the short ones on top, and «Hent hjelp». The same
- * figures and the same rules as Live in the dashboard.
+ * «Bemanning nå»: every oppgave of the vakt that is running, the short ones on top, «Hent hjelp», and what the
+ * volunteers have asked for (pause, another spot, another oppgave). The same figures as Live in the dashboard.
  */
 export default function BemanningSection({
   eventId,
@@ -89,6 +89,16 @@ export default function BemanningSection({
             if (await post(vakt.shift.id, path, { user_id: userId }, "Kunne ikke sende personen.")) onMoved();
           }}
           onClose={(ask) => post(vakt.shift.id, `help/${ask.id}/close/`, null, "Kunne ikke lukke forespørselen.")}
+          onAnswer={async (ask, what) => {
+            const path = `floor/${ask.id}/${what}/`;
+            // A move shows elsewhere on the screen too.
+            if ((await post(vakt.shift.id, path, null, "Kunne ikke svare.")) && ask.kind === "swap") onMoved();
+          }}
+          onPause={(person) =>
+            person.pause_id
+              ? post(vakt.shift.id, `floor/${person.pause_id}/end/`, null, "Kunne ikke avslutte pausen.")
+              : post(vakt.shift.id, "floor/", { shift: vakt.shift.id, kind: "pause", user_id: person.id }, "Kunne ikke sette pause.")
+          }
         />
       ))}
     </>
@@ -102,6 +112,8 @@ function Vakt({
   onAsk,
   onSend,
   onClose,
+  onAnswer,
+  onPause,
 }: {
   vakt: LiveVakt;
   busy: boolean;
@@ -109,6 +121,8 @@ function Vakt({
   onAsk: (slot: number, needed: number, note: string) => Promise<boolean>;
   onSend: (ask: HelpAsk, userId: number) => void;
   onClose: (ask: HelpAsk) => void;
+  onAnswer: (ask: FloorAsk, what: "approve" | "later" | "deny") => void;
+  onPause: (person: LivePerson) => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
@@ -136,6 +150,10 @@ function Vakt({
       </Text>
       {error ? <Text style={text.error}>{error}</Text> : null}
 
+      {(vakt.requests ?? []).map((ask) => (
+        <Request key={ask.id} ask={ask} stations={vakt.stations} busy={busy} onAnswer={onAnswer} />
+      ))}
+
       {vakt.help.map((ask) => (
         <Help key={ask.id} ask={ask} vakt={vakt} busy={busy} onSend={onSend} onClose={onClose} />
       ))}
@@ -150,6 +168,7 @@ function Vakt({
           onToggle={() => setOpen(open === station.id ? null : station.id)}
           busy={busy}
           onAsk={onAsk}
+          onPause={station.mine || vakt.staff ? onPause : undefined}
         />
       ))}
 
@@ -170,6 +189,7 @@ function Station({
   onToggle,
   busy,
   onAsk,
+  onPause,
 }: {
   station: LiveStation;
   started: boolean;
@@ -178,6 +198,8 @@ function Station({
   onToggle: () => void;
   busy: boolean;
   onAsk: (slot: number, needed: number, note: string) => Promise<boolean>;
+  /** Set for someone who may put this oppgave's people on pause. */
+  onPause?: (person: LivePerson) => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [needed, setNeeded] = useState(1);
@@ -196,7 +218,9 @@ function Station({
           <View style={[styles.dot, { backgroundColor: TAG_COLOURS[station.color] ?? "transparent" }]} />
           <Text style={[text.strong, styles.name]}>{station.name}</Text>
           <Text style={styles.count}>
-            {started ? `${station.on_station} på plass` : `${station.planned} planlagt`}
+            {started
+              ? `${station.on_station} på plass${station.resting ? ` · ${station.resting} pause` : ""}`
+              : `${station.planned} planlagt`}
           </Text>
         </View>
         {started && (
@@ -218,10 +242,21 @@ function Station({
               <Text style={[text.body, styles.name]}>{p.name}</Text>
               {started && (
                 <Badge
-                  label={p.on_station ? "på plass" : p.arrived ? "møtt" : "ikke møtt"}
-                  tone={p.on_station ? "success" : p.arrived ? "neutral" : "warning"}
+                  label={p.pause_id ? "på pause" : p.on_station ? "på plass" : p.arrived ? "møtt" : "ikke møtt"}
+                  tone={p.pause_id ? "warning" : p.on_station ? "success" : p.arrived ? "neutral" : "warning"}
                 />
               )}
+              {started && onPause && (p.pause_id || p.arrived || p.on_station) ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={p.pause_id ? `${p.name} er tilbake` : `Sett ${p.name} på pause`}
+                  disabled={busy}
+                  onPress={() => onPause(p)}
+                  style={styles.send}
+                >
+                  <Text style={styles.sendText}>{p.pause_id ? "Tilbake" : "Pause"}</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ))}
           {station.people?.length === 0 && <Text style={text.muted}>Ingen plassert.</Text>}
@@ -270,6 +305,62 @@ const Step = ({ label, name, onPress }: { label: string; name: string; onPress: 
     <Text style={styles.stepText}>{label}</Text>
   </TouchableOpacity>
 );
+
+// «Pause», «Bytte plass» or «Bytte oppgave» from one of the people on the vakt, with what saying yes would do.
+function Request({
+  ask,
+  stations,
+  busy,
+  onAnswer,
+}: {
+  ask: FloorAsk;
+  stations: LiveStation[];
+  busy: boolean;
+  onAnswer: (ask: FloorAsk, what: "approve" | "later" | "deny") => void;
+}) {
+  const from = stations.find((s) => s.id === ask.slot);
+  const to = stations.find((s) => s.id === ask.to_slot);
+  const leaves = from && ask.counted ? from.on_station - 1 : null;
+  const below = leaves !== null && from!.min !== null && leaves < from!.min;
+
+  const change = (station: LiveStation, next: number) =>
+    `${station.name} går fra ${station.on_station} til ${next}${station.min === null ? "" : ` · minst ${station.min}`}.`;
+
+  const title =
+    ask.kind === "pause"
+      ? `${ask.name} ber om pause · 15 min`
+      : ask.kind === "rotate"
+        ? `${ask.name} vil bytte plass${ask.mate ? ` med ${ask.mate}` : ""}${from ? ` i ${from.name}` : ""}`
+        : `${ask.name} vil bytte til ${to?.name ?? "en annen oppgave"}`;
+
+  return (
+    <View style={styles.help}>
+      <Text style={text.strong}>{title}</Text>
+      {ask.note ? <Text style={text.muted}>{ask.kind === "rotate" ? `Til: ${ask.note}` : `«${ask.note}»`}</Text> : null}
+      {ask.mate ? (
+        <Text style={text.muted}>
+          {ask.status === "mate" ? `Venter på svar fra ${ask.mate}.` : `${ask.mate} har sagt ja.`}
+        </Text>
+      ) : null}
+      {ask.kind !== "rotate" && leaves !== null ? (
+        <Text style={below ? text.error : text.body}>
+          {change(from!, leaves)}
+          {to ? ` ${change(to, to.on_station + 1)}` : ""}
+        </Text>
+      ) : null}
+      {ask.status === "later" && <Text style={text.muted}>Du har svart «vent litt».</Text>}
+      {ask.status !== "mate" && (
+        <Button label={ask.kind === "swap" ? "Flytt" : "Ja"} busy={busy} onPress={() => onAnswer(ask, "approve")} />
+      )}
+      {ask.kind !== "swap" && ask.status === "waiting" && (
+        <Button label="Vent litt" variant="secondary" disabled={busy} onPress={() => onAnswer(ask, "later")} />
+      )}
+      {ask.kind !== "pause" && (
+        <Button label="Nei, bli" variant="secondary" disabled={busy} onPress={() => onAnswer(ask, "deny")} />
+      )}
+    </View>
+  );
+}
 
 // One open request: who could be spared, and a way to send them. A leader sees and sends their own people; staff
 // see everyone who is there, and those still waiting.

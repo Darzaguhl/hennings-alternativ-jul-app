@@ -933,6 +933,66 @@ class HelpMove(models.Model):
         ordering = ["created_at"]
 
 
+class FloorRequest(models.Model):
+    """«Trenger en pause», «Bytte oppgave» and «Bytte plass i oppgaven»: what a volunteer asks their oppgave leader
+    while the vakt is running, and the answer (see api/floor.py). It is open (ended_at empty) until it is over: the
+    pause ended, the request taken back, or the answer read. A move to another oppgave is over at once."""
+
+    KIND_PAUSE = "pause"
+    KIND_SWAP = "swap"
+    KIND_ROTATE = "rotate"
+    KIND_CHOICES = ((KIND_PAUSE, "Pause"), (KIND_SWAP, "Bytte oppgave"), (KIND_ROTATE, "Bytte plass i oppgaven"))
+    STATUS_MATE = "mate"
+    STATUS_WAITING = "waiting"
+    STATUS_LATER = "later"
+    STATUS_APPROVED = "approved"
+    STATUS_DENIED = "denied"
+    STATUS_CANCELLED = "cancelled"
+    STATUS_CHOICES = (
+        (STATUS_MATE, "Venter på den andre"),
+        (STATUS_WAITING, "Venter"),
+        (STATUS_LATER, "Vent litt"),
+        (STATUS_APPROVED, "Godkjent"),
+        (STATUS_DENIED, "Avslått"),
+        (STATUS_CANCELLED, "Trukket"),
+    )
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="floor_requests")
+    shift = models.ForeignKey(Shift, on_delete=models.CASCADE, related_name="floor_requests")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="floor_requests")
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_WAITING)
+    # The oppgave they would rather have; only for a swap.
+    to_slot = models.ForeignKey(OppgaveSlot, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    # Their reason for a swap; the spot in the oppgave they would rather stand on for a rotation.
+    note = models.CharField(max_length=120, blank=True)
+    # Who stands on that spot now, and so has to agree before the leader can. Empty when it is free.
+    mate = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="floor_mate_of"
+    )
+    mate_ok = models.BooleanField(null=True, blank=True)
+    mate_read_at = models.DateTimeField(null=True, blank=True)
+    # A leader put them on pause without being asked.
+    by_leader = models.BooleanField(default=False)
+    answered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shift", "user"], condition=models.Q(ended_at__isnull=True), name="one_open_floor_request"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()} · {self.shift} ({self.status})"
+
+
 class Incident(models.Model):
     """«Hendelse»: something a leader reports while a vakt is running -- someone hurt, a quarrel, something
     missing. The others who can see the vakt on Live read it, and it stays as the record afterwards."""

@@ -9,10 +9,11 @@ Who can help, best first:
 A critical oppgave is never asked to give up people it needs, for a less critical one."""
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from . import push
-from .models import Assignment, EventCheckIn, HelpMove, HelpRequest
+from .models import Assignment, EventCheckIn, FloorRequest, HelpMove, HelpRequest
 from .placement import _name
 from .staffing import RANK
 
@@ -75,6 +76,11 @@ def send(help_request, user_id, by, *, runs_the_door):
                 raise HelpError("Du kan bare sende folk fra oppgaver du leder.", 403)
             if not present(shift, current):
                 raise HelpError("Personen er ikke på plass ennå.")
+            if FloorRequest.objects.filter(
+                shift=shift, user_id=user_id, kind=FloorRequest.KIND_PAUSE,
+                status=FloorRequest.STATUS_APPROVED, ended_at__isnull=True,
+            ).exists():
+                raise HelpError("Personen har pause.")
         else:
             if not runs_the_door:
                 raise HelpError("Bare administrator eller innsjekk kan sende dem som venter.", 403)
@@ -91,6 +97,11 @@ def send(help_request, user_id, by, *, runs_the_door):
         assignment.on_station_at = None
         assignment.save()
         HelpMove.objects.create(request=locked, user_id=user_id, from_slot=origin, sent_by=by)
+        # Whatever they had asked to move to, they have a new oppgave now.
+        FloorRequest.objects.filter(
+            Q(user_id=user_id) | Q(mate_id=user_id),
+            shift=shift, kind__in=(FloorRequest.KIND_SWAP, FloorRequest.KIND_ROTATE), ended_at__isnull=True,
+        ).update(status=FloorRequest.STATUS_CANCELLED, ended_at=timezone.now())
         if locked.moves.count() >= locked.needed:
             locked.closed_at = timezone.now()
             locked.save(update_fields=["closed_at"])
