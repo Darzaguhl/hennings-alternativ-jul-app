@@ -1,13 +1,10 @@
-import { useFocusEffect } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
 import { StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../utils/AuthContext";
 import { colors, fonts, theme } from "../constants/theme";
 import { clock } from "../utils/format";
 import type { LiveLog, LogEntry } from "../utils/types";
 import { Badge, Button, Card, text } from "./ui/kit";
-
-const REFRESH_MS = 30_000;
 
 interface Draft {
   shift: number;
@@ -22,35 +19,23 @@ const detail = async (response: Response, fallback: string) =>
 
 /**
  * «Meld hendelse» and the list of what has been reported on the vakter running now, for leaders on the floor.
- * Renders nothing for someone who may not see them.
+ * Renders nothing until the live view has loaded, or for someone who may not see it.
  */
-export default function HendelserSection({ eventId }: { eventId: number }) {
+export default function HendelserSection({
+  eventId,
+  data,
+  reload: load,
+}: {
+  eventId: number;
+  data: LiveLog | null;
+  reload: () => Promise<void>;
+}) {
   const { apiFetch } = useAuth();
-  const [data, setData] = useState<LiveLog | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [resolution, setResolution] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-
-  const load = useCallback(async () => {
-    try {
-      const response = await apiFetch(`/api/events/${eventId}/live/`);
-      if (response.status === 403) return setData(null);
-      if (!response.ok) throw new Error(`live ${response.status}`);
-      setData(await response.json());
-    } catch (err) {
-      console.error("Error loading hendelser", err);
-    }
-  }, [apiFetch, eventId]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load();
-      const timer = setInterval(load, REFRESH_MS);
-      return () => clearInterval(timer);
-    }, [load])
-  );
 
   if (!data) return null;
   const vakter = data.running ?? [];

@@ -149,9 +149,58 @@ export interface LogEntry {
   needed?: number;
 }
 
+export interface LivePerson {
+  id: number;
+  name: string;
+  arrived: boolean;
+  on_station: boolean;
+}
+
+export interface LiveStation {
+  id: number;
+  name: string;
+  color: string;
+  min: number | null;
+  priority: "critical" | "important" | "reducible";
+  rank: number;
+  /** How many it is short of its minimum, counting those who are there now. */
+  short: number;
+  leaders: string[];
+  mine: boolean;
+  /** A «Hent hjelp» request is open for it. */
+  asking: boolean;
+  planned: number;
+  arrived: number;
+  on_station: number;
+  /** Only for staff, and for a leader's own oppgaver. */
+  people?: LivePerson[];
+}
+
+/** «Hent hjelp»: a leader has asked for more people on an oppgave. */
+export interface HelpAsk {
+  id: number;
+  name: string;
+  needed: number;
+  sent: number;
+  left: number;
+  note: string;
+  by: string;
+  /** The viewer leads the oppgave that asked. */
+  mine: boolean;
+  suggestions: {
+    waiting: number;
+    stations: { id: number; name: string; spare: number; below_minimum: boolean }[];
+  };
+}
+
 export interface LiveVakt {
-  shift: { id: number; title: string };
-  stations: { id: number; name: string; mine: boolean }[];
+  shift: { id: number; title: string; date: string; start_time: string; end_time: string };
+  standing: { level: "ok" | "short" | "critical"; short: number; short_critical: number };
+  help: HelpAsk[];
+  /** The viewer runs the door: may send anyone who is there. */
+  staff: boolean;
+  unplaced_arrived: { id: number; name: string }[];
+  stations: LiveStation[];
 }
 
 /** The part of the live view the app uses. */
