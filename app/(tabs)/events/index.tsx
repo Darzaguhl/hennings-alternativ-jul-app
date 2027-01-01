@@ -1,7 +1,8 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Image, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import Avatar from "../../../components/Avatar";
 import CheckinSection from "../../../components/CheckinSection";
 import NowControls from "../../../components/NowControls";
 import PlacementFeedback from "../../../components/PlacementFeedback";
@@ -134,7 +135,7 @@ export default function TodayScreen() {
                   <Text style={text.label}>{a.leader_cards.length === 1 ? "LEDER" : "LEDERE"}</Text>
                   {a.leader_cards.map((leader) => (
                     <View key={leader.name} style={styles.leader}>
-                      {leader.photo ? <Image source={{ uri: leader.photo }} style={styles.leaderPhoto} /> : null}
+                      <Avatar person={leader} onlyPhoto />
                       <Text style={text.strong}>{leader.name}</Text>
                     </View>
                   ))}
@@ -280,5 +281,4 @@ const styles = StyleSheet.create({
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   row: { gap: 2 },
   leader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  leaderPhoto: { width: 40, height: 40, borderRadius: 20 },
 });

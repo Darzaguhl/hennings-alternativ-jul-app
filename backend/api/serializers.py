@@ -52,11 +52,18 @@ class UserSerializer(serializers.ModelSerializer):
     shift participants, leaders, pool entries, assignments -- so every
     volunteer on a shift can already see this much about every other
     volunteer on it. Contact details (phone/address/birthdate) must never
-    be added here; see MeSerializer for where those belong."""
+    be added here; see MeSerializer for where those belong.
+
+    The picture is here, but only filled in for those privacy.py lets see the person."""
+
+    photo = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "first_name", "last_name", "experience_notes"]
+        fields = ["id", "username", "email", "first_name", "last_name", "experience_notes", "photo"]
+
+    def get_photo(self, obj):
+        return photos.url(obj, self.context.get("request"))
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
@@ -69,7 +76,9 @@ class UserSerializer(serializers.ModelSerializer):
             return data
         # Name only. The keys stay, so clients don't have to cope without them.
         for key in data:
-            if key not in ("id", "first_name", "last_name"):
+            if key == "photo":
+                data[key] = None
+            elif key not in ("id", "first_name", "last_name"):
                 data[key] = ""
         return data
 
@@ -87,10 +96,9 @@ class MeSerializer(UserSerializer):
     field."""
 
     participation_years = serializers.SerializerMethodField()
-    photo = serializers.SerializerMethodField()
 
     class Meta(UserSerializer.Meta):
-        fields = UserSerializer.Meta.fields + ["phone", "address", "birthdate", "about", "participation_years", "photo"]
+        fields = UserSerializer.Meta.fields + ["phone", "address", "birthdate", "about", "participation_years"]
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
@@ -101,9 +109,6 @@ class MeSerializer(UserSerializer):
             if not sees_everyone(request):
                 data["participation_years"] = []
         return data
-
-    def get_photo(self, obj):
-        return photos.url(obj, self.context.get("request"))
 
     def get_participation_years(self, obj):
         placements = getattr(obj, "taken_part", None)  # fetched for the whole list, see UserViewSet

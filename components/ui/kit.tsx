@@ -16,7 +16,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../../utils/AuthContext";
 import { colors, fonts, theme } from "../../constants/theme";
 import { useEvent } from "../../utils/EventContext";
-import { clock, initials } from "../../utils/format";
+import { clock } from "../../utils/format";
+import Avatar from "../Avatar";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -86,7 +87,7 @@ export function Screen({
               onPress={() => router.push("/profile")}
               style={styles.avatar}
             >
-              <Text style={styles.avatarText}>{initials(currentUser)}</Text>
+              <Avatar person={currentUser} size={46} />
             </TouchableOpacity>
           )}
         </View>
@@ -186,15 +187,7 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 15, fontFamily: fonts.body, color: theme.textMuted },
   back: { flexDirection: "row", alignItems: "center", gap: 2, paddingVertical: 4 },
   backText: { fontSize: 15, fontFamily: fonts.bodyMedium, color: theme.primary },
-  avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: theme.primary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { fontFamily: fonts.bodySemiBold, fontSize: 16, color: colors.cream50 },
+  avatar: { width: 46, height: 46, borderRadius: 23 },
   updated: { textAlign: "center", fontSize: 12, fontFamily: fonts.body, color: colors.ink400, marginTop: 6 },
   card: {
     backgroundColor: theme.surface,

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CameraType, CameraView, useCameraPermissions } from "expo-camera";
-import { File } from "expo-file-system";
 import {
   ActivityIndicator,
   Image,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,6 +13,7 @@ import {
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
+import { appendPhoto } from "../../utils/appendPhoto";
 import { useAuth } from "../../utils/AuthContext";
 
 interface InventoryCategoryOption {
@@ -26,13 +25,6 @@ interface IdentifySuggestion {
   category_id?: number | null;
   description_guess?: string;
   quantity_guess?: number;
-}
-
-// Expo's fetch (the default since SDK 56) sends real files and blobs, not React Native's old
-// { uri, name, type } objects. A browser has no local file to open, so there the photo is read back as a blob.
-async function appendPhoto(formData: FormData, uri: string) {
-  if (Platform.OS === "web") formData.append("photo", await (await fetch(uri)).blob(), "item.jpg");
-  else formData.append("photo", new File(uri) as unknown as Blob);
 }
 
 // "camera": take a photo. "analyzing": AI suggestion call in flight (see
@@ -115,7 +107,7 @@ function LagerFlow() {
       let suggestion: IdentifySuggestion = {};
       try {
         const formData = new FormData();
-        await appendPhoto(formData, photo.uri);
+        await appendPhoto(formData, photo.uri, "item.jpg");
         const response = await apiFetch("/api/inventory/identify/", { method: "POST", body: formData });
         if (response.ok) suggestion = await response.json();
       } catch (err) {
@@ -145,7 +137,7 @@ function LagerFlow() {
       if (description.trim()) formData.append("description", description.trim());
       // Uploaded again here (not reused from the identify call) -- this is
       // the request that actually persists the photo as part of the record.
-      await appendPhoto(formData, photoUri);
+      await appendPhoto(formData, photoUri, "item.jpg");
 
       const response = await apiFetch("/api/inventory-items/", { method: "POST", body: formData });
       if (!response.ok) {

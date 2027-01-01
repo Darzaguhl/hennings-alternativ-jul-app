@@ -5,6 +5,7 @@ import { useAuth } from "../utils/AuthContext";
 import { dayLabel, errorMessage, timeRange } from "../utils/format";
 import { TAG_COLOURS } from "../utils/tagColours";
 import type { FloorAsk, HelpAsk, LivePerson, LiveStation, LiveVakt } from "../utils/types";
+import Avatar from "./Avatar";
 import { Badge, Button, Card, text } from "./ui/kit";
 
 const PRIORITY = { critical: 0, important: 1, reducible: 2 };
@@ -246,6 +247,7 @@ function Station({
           {station.leaders.length > 0 && <Text style={text.muted}>Leder: {station.leaders.join(", ")}</Text>}
           {station.people?.map((p) => (
             <View key={p.id} style={styles.line}>
+              <Avatar person={p} size={28} onlyPhoto />
               <Text style={[text.body, styles.name]}>{p.name}</Text>
               {started && (
                 <Badge
@@ -342,7 +344,10 @@ function Request({
 
   return (
     <View style={styles.help}>
-      <Text style={text.strong}>{title}</Text>
+      <View style={styles.line}>
+        <Avatar person={ask} size={28} onlyPhoto />
+        <Text style={[text.strong, styles.name]}>{title}</Text>
+      </View>
       {ask.note ? <Text style={text.muted}>{ask.kind === "rotate" ? `Til: ${ask.note}` : `«${ask.note}»`}</Text> : null}
       {ask.mate ? (
         <Text style={text.muted}>
@@ -429,6 +434,7 @@ function Help({
             <Text style={text.label}>{g.title.toUpperCase()}</Text>
             {g.people.map((p) => (
               <View key={p.id} style={styles.line}>
+                <Avatar person={p} size={28} onlyPhoto />
                 <Text style={[text.body, styles.name]}>{p.name}</Text>
                 <TouchableOpacity
                   accessibilityRole="button"

@@ -8,6 +8,9 @@
   on, an oppgave they lead in the active arrangement.
 - Everyone else sees only themselves. Where another person has to be shown at
   all (who leads an oppgave), it is by name only.
+- A profile picture follows the same rules. The one exception: those on an
+  oppgave are shown their oppgaveleder's picture beside the name. And the night
+  view (live.py) has it beside every name it shows, so a leder sees those too.
 """
 
 from .models import Assignment, Membership, ShiftSignup

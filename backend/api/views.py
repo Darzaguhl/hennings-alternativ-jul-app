@@ -1019,8 +1019,8 @@ class UserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post", "delete"], url_path="photo")
     def photo(self, request, pk=None):
-        """A leder's own profile picture: POST it as `photo`, DELETE to take it away. An admin may take
-        someone else's away, never put one there."""
+        """Your own profile picture: POST it as `photo`, DELETE to take it away. An admin may take
+        someone else's away, never put one there. Who sees it is decided in privacy.py."""
         person = self.get_object()
         own = person.pk == request.user.pk
         if request.method == "DELETE":
@@ -1030,8 +1030,6 @@ class UserViewSet(viewsets.ModelViewSet):
             return Response(status=status.HTTP_204_NO_CONTENT)
         if not own:
             raise PermissionDenied("Du kan bare laste opp ditt eget bilde.")
-        if not _runs_any_event(request.user):
-            raise PermissionDenied("Bare ledere, koordinatorer, admin og eiere har profilbilde.")
         upload = request.FILES.get("photo")
         if upload is None:
             return Response({"detail": "Velg et bilde."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1403,7 +1401,7 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             shift = current_shift(shifts)
         shown = [shift] if asked else running_now(shifts)
-        figures = {s.pk: live(s, request.user, runs_the_door=runs_the_door) for s in shown}
+        figures = {s.pk: live(s, request.user, runs_the_door=runs_the_door, request=request) for s in shown}
         now = timezone.now()
         earlier = [s for s in shifts if s.pk not in figures and window(s)[1] < now]
         return Response(

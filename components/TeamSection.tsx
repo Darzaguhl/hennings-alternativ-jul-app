@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { theme } from "../constants/theme";
 import { useAuth } from "../utils/AuthContext";
+import Avatar from "./Avatar";
 
 interface TeamMember {
   id: number;
@@ -9,6 +10,7 @@ interface TeamMember {
   email?: string;
   first_name?: string;
   last_name?: string;
+  photo?: string | null;
 }
 
 interface LedShift {
@@ -291,6 +293,7 @@ export default function TeamSection({ eventId }: { eventId: number }) {
               return (
                 <View key={assignment.id} style={styles.memberBlock}>
                   <View style={styles.memberRow}>
+                    <Avatar person={assignment.user} size={36} onlyPhoto />
                     <View style={styles.memberInfo}>
                       <Text style={styles.memberName}>{memberName(assignment.user)}</Text>
                       {assignment.oppgave_slot?.skill_name && (

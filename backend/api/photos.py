@@ -1,4 +1,4 @@
-"""Profile pictures, for those who can be oppgaveleder. Every upload is redrawn as a small square JPEG, so
+"""Profile pictures. Anyone may have one. Every upload is redrawn as a small square JPEG, so
 nothing from the original file is kept: not where it was taken, nor anything that isn't a picture. Files get
 random names; with the storage bucket anyone who has a picture's address can open it."""
 
@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 
 SIDE = 512
 MAX_BYTES = 8 * 1024 * 1024
+# A small file can unpack to an enormous picture; anyone who signs up may upload, so say no before decoding.
+MAX_PIXELS = 60_000_000
 FORMATS = {"JPEG", "PNG", "WEBP"}
 
 
@@ -39,6 +41,9 @@ def _square(upload) -> bytes:
         with Image.open(upload) as picture:
             if picture.format not in FORMATS:
                 raise PhotoError("Bruk et bilde i JPEG-, PNG- eller WebP-format.")
+            if picture.width * picture.height > MAX_PIXELS:
+                raise PhotoError("Bildet har for mange piksler. Velg et mindre bilde.")
+            picture.draft("RGB", (SIDE, SIDE))  # a large JPEG is read smaller, which saves memory
             upright = ImageOps.exif_transpose(picture).convert("RGB")
         square = ImageOps.fit(upright, (SIDE, SIDE))
         out = io.BytesIO()
