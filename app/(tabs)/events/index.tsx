@@ -135,7 +135,7 @@ export default function TodayScreen() {
                   <Text style={text.label}>{a.leader_cards.length === 1 ? "LEDER" : "LEDERE"}</Text>
                   {a.leader_cards.map((leader) => (
                     <View key={leader.name} style={styles.leader}>
-                      <Avatar person={leader} />
+                      <Avatar person={leader} onlyPhoto />
                       <Text style={text.strong}>{leader.name}</Text>
                     </View>
                   ))}

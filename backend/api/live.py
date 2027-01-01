@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
+from . import photos
 from .decisions import approved_only
 from .inarow import around
 from .help import suggestions
@@ -48,7 +49,7 @@ def running_now(shifts, now=None):
     return [coming] if coming else []
 
 
-def live(shift, viewer, *, runs_the_door):
+def live(shift, viewer, *, runs_the_door, request=None):
     """Every oppgave of the vakt as a station. Those who run the event or the door
     see the people at all of them; an oppgave leader without such a role sees the
     people at their own, and only numbers for the rest. Seeing is not acting: see
@@ -83,6 +84,11 @@ def live(shift, viewer, *, runs_the_door):
     def label(user):
         return _name(user) or (user.email if runs_the_door else "Uten navn")
 
+    def picture(user):
+        # Beside every name this view shows, so people can be recognised on the night.
+        # Only for a signed-in request: the wall screen asks without one and gets none.
+        return photos.url(user, request) if request is not None else None
+
     strain = around(shift, list(placed))
     standards = table(shift.event)
     stations = []
@@ -115,6 +121,7 @@ def live(shift, viewer, *, runs_the_door):
                     {
                         "id": a.user_id,
                         "name": label(a.user),
+                        "photo": picture(a.user),
                         "arrived": a.user_id in arrived_ids,
                         "on_station": at_station(a),
                         "pause_id": pauses.get(a.user_id),
@@ -136,6 +143,7 @@ def live(shift, viewer, *, runs_the_door):
             "kind": r.kind,
             "status": r.status,
             "name": label(current[r.user_id].user),
+            "photo": picture(current[r.user_id].user),
             "slot": current[r.user_id].oppgave_slot_id,
             "to_slot": r.to_slot_id,
             "note": r.note,
@@ -197,6 +205,8 @@ def live(shift, viewer, *, runs_the_door):
         # Whether the viewer may act on every oppgave; otherwise only on their own («mine»).
         "staff": acts,
         "sees_all": runs_the_door,
-        "unplaced_arrived": sorted(({"id": u.pk, "name": label(u)} for u in waiting), key=lambda p: p["name"].lower()),
+        "unplaced_arrived": sorted(
+            ({"id": u.pk, "name": label(u), "photo": picture(u)} for u in waiting), key=lambda p: p["name"].lower()
+        ),
         "stations": stations,
     }

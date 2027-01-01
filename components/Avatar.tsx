@@ -10,10 +10,16 @@ const fromName = (name: string) => {
   return { first_name: parts[0], last_name: parts.length > 1 ? parts[parts.length - 1] : "" };
 };
 
-/** A person's picture, or their initials (two characters at most) when there is none. */
-export default function Avatar({ person, size = 40 }: { person: Person | null; size?: number }) {
+/** A person's picture, or their initials (two characters at most) when there is none. Beside a name, say
+ * `onlyPhoto`: without a picture there is then nothing, and no space taken. */
+export default function Avatar({ person, size = 40, onlyPhoto = false }: {
+  person: Person | null;
+  size?: number;
+  onlyPhoto?: boolean;
+}) {
   const round = { width: size, height: size, borderRadius: size / 2 };
   if (person?.photo) return <Image source={{ uri: person.photo }} style={round} />;
+  if (onlyPhoto) return null;
   return (
     <View style={[round, styles.plain]}>
       <Text style={[styles.initials, { fontSize: size * 0.36 }]}>

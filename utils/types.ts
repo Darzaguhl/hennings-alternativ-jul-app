@@ -5,6 +5,7 @@ export interface UserSummary {
   first_name?: string;
   last_name?: string;
   experience_notes?: string;
+  photo?: string | null;
 }
 
 export interface Shift {
@@ -152,6 +153,7 @@ export interface LogEntry {
 export interface LivePerson {
   id: number;
   name: string;
+  photo: string | null;
   arrived: boolean;
   on_station: boolean;
   /** Set while they are on pause: the request to end when they are back. */
@@ -206,6 +208,7 @@ export interface FloorAsk {
   /** That person's name, for a change of spot. */
   mate: string;
   name: string;
+  photo: string | null;
   slot: number;
   to_slot: number | null;
   note: string;
@@ -252,7 +255,7 @@ export interface LiveVakt {
   staff: boolean;
   /** The viewer is shown everyone, also where they can't act (a leder). */
   sees_all: boolean;
-  unplaced_arrived: { id: number; name: string }[];
+  unplaced_arrived: { id: number; name: string; photo: string | null }[];
   stations: LiveStation[];
 }
 

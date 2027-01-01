@@ -293,7 +293,7 @@ export default function TeamSection({ eventId }: { eventId: number }) {
               return (
                 <View key={assignment.id} style={styles.memberBlock}>
                   <View style={styles.memberRow}>
-                    <Avatar person={assignment.user} size={36} />
+                    <Avatar person={assignment.user} size={36} onlyPhoto />
                     <View style={styles.memberInfo}>
                       <Text style={styles.memberName}>{memberName(assignment.user)}</Text>
                       {assignment.oppgave_slot?.skill_name && (

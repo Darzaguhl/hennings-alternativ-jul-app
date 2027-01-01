@@ -12,7 +12,7 @@ from PIL import Image
 from rest_framework.test import APIRequestFactory
 
 from . import photos
-from .models import ShiftSignup
+from .models import Assignment, ShiftSignup
 from .serializers import UserSerializer
 from .tests_leder import Base
 
@@ -90,6 +90,22 @@ class PhotoTests(Base):
         self.slot.leaders.add(self.leder)
         ShiftSignup.objects.create(event=self.event, user=self.volunteer, shift=self.slot.shift, oppgave_slot=self.slot)
         self.assertTrue(seen_by(self.leder))
+
+    def test_the_night_view_has_it_beside_the_name(self):
+        self.upload(self.volunteer)
+        Assignment.objects.create(
+            event=self.event, user=self.volunteer, shift=self.slot.shift, oppgave_slot=self.slot,
+            date=self.slot.shift.date, confirmed_by=self.owner,
+        )
+        url = f"/api/events/{self.event.id}/live/?shift={self.slot.shift_id}"
+
+        def pictures(who):
+            live = self.as_(who).get(url).data["live"]
+            return [p["photo"] for station in live["stations"] for p in station.get("people", [])]
+
+        self.assertIn("/avatars/", pictures(self.leder)[0])  # a leder sees everyone on the night
+        self.assertIn("/avatars/", pictures(self.owner)[0])
+        self.assertEqual(self.as_(self.volunteer).get(url).status_code, 403)
 
     def test_it_is_left_out_where_only_the_name_is_shown(self):
         self.upload(self.volunteer)

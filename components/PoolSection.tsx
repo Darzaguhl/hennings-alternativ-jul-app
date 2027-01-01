@@ -5,6 +5,7 @@ import { useAuth } from "../utils/AuthContext";
 import { theme } from "../constants/theme";
 import { clock, displayName, errorMessage } from "../utils/format";
 import type { OppgaveSlot, UserSummary } from "../utils/types";
+import Avatar from "./Avatar";
 import { Badge, Button, Card, text } from "./ui/kit";
 
 interface Candidate {
@@ -111,6 +112,7 @@ export default function PoolSection({ eventId, leaderOnly }: { eventId: number; 
           return (
             <Card key={entry.id}>
               <View>
+                <Avatar person={entry.user} size={36} onlyPhoto />
                 <Text style={text.strong}>{displayName(entry.user)}</Text>
                 <Text style={text.muted}>
                   {entry.shift ? `${entry.shift.title} · ` : ""}Sjekket inn kl. {clock(entry.checked_in_at)}

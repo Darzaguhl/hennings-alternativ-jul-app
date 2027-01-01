@@ -1401,7 +1401,7 @@ class EventViewSet(viewsets.ModelViewSet):
         else:
             shift = current_shift(shifts)
         shown = [shift] if asked else running_now(shifts)
-        figures = {s.pk: live(s, request.user, runs_the_door=runs_the_door) for s in shown}
+        figures = {s.pk: live(s, request.user, runs_the_door=runs_the_door, request=request) for s in shown}
         now = timezone.now()
         earlier = [s for s in shifts if s.pk not in figures and window(s)[1] < now]
         return Response(
