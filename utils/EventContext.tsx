@@ -3,14 +3,11 @@ import { useAuth } from "./AuthContext";
 import type { AppEvent, Shift } from "./types";
 
 interface EventState {
-  events: AppEvent[];
   /** The active event, which is what the app is about. */
   event: AppEvent | null;
   shifts: Shift[];
   loading: boolean;
   error: string | null;
-  isOwner: boolean;
-  isAdmin: boolean;
   /** Runs check-in (admins included). */
   isStaff: boolean;
   /** Leads at least one oppgave. */
@@ -63,19 +60,17 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     const event = events.find((e) => e.is_active) ?? events[0] ?? null;
     const isOwner = event?.viewer_role === "owner";
     const isAdmin = isOwner || event?.viewer_role === "admin";
-    const isStaff = isAdmin || event?.viewer_role === "checkin_staff";
+    // A leder runs the night like an admin; the server says the same (Event.is_checkin_staff).
+    const isStaff = isAdmin || event?.viewer_role === "checkin_staff" || event?.viewer_role === "leder";
     const isLeader = shifts.some((s) => s.is_led_by_viewer);
     return {
-      events,
       event,
       shifts,
       loading,
       error,
-      isOwner,
-      isAdmin,
       isStaff,
       isLeader,
-      seesHendelser: isStaff || isLeader || event?.viewer_role === "leder",
+      seesHendelser: isStaff || isLeader,
       reload,
     };
   }, [events, shifts, loading, error, reload]);
