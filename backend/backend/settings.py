@@ -273,13 +273,6 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or ""
 RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL") or "Hennings Alternativ Jul <onboarding@resend.dev>"
 
-# Anthropic (AI item identification for inventory photos) -- same
-# unset-means-skip contract as RESEND_API_KEY: api.vision.identify_item
-# returns an empty suggestion rather than raising when this is blank, so
-# local dev/tests never need a real key, and the feature degrades to
-# manual-only entry rather than breaking.
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY") or ""
-
 # The feed that puts mail from the shared mailbox into the donor inbox (POST /api/crm/inbox/ingest/). Off until a
 # long random token is set; whatever sends the mail (Power Automate, a forwarding service) presents it as a Bearer
 # token. Mail from our own domains is not a donor writing to us and is left out.

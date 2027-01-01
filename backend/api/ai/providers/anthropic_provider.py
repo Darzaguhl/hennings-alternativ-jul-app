@@ -24,10 +24,12 @@ class AnthropicProvider(Provider):
     def configured(self) -> bool:
         return bool(settings.ANTHROPIC_API_KEY)
 
-    def complete_json(self, *, system, user, schema, model, base_url, max_tokens):
+    def complete_json(self, *, system, user, schema, model, base_url, max_tokens, timeout=None, retries=None):
         import anthropic
 
-        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY, timeout=30.0, max_retries=2)
+        client = anthropic.Anthropic(
+            api_key=settings.ANTHROPIC_API_KEY, timeout=timeout or 30.0, max_retries=2 if retries is None else retries
+        )
         extra = {"output_config": {"effort": "low"}} if model.startswith(EFFORT_PREFIXES) else {}
         try:
             response = client.messages.parse(

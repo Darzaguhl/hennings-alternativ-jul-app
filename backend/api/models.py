@@ -1071,7 +1071,7 @@ class InventoryItem(models.Model):
     so a corrected/deleted entry can never leave the total out of sync.
 
     quantity is always human-confirmed -- even when an AI suggestion seeds
-    the form (see api.vision.identify_item), counting an irregular pile of
+    the form (see api.ai.tasks.IdentifyInventoryPhoto), counting an irregular pile of
     donated goods from one photo is not reliable, so nothing here is ever
     saved from that suggestion without a person having seen and could-edit
     the number first.

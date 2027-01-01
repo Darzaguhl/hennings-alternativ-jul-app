@@ -23,7 +23,7 @@ interface InventoryCategoryOption {
 }
 
 interface IdentifySuggestion {
-  category_guess?: string;
+  category_id?: number | null;
   description_guess?: string;
   quantity_guess?: number;
 }
@@ -122,13 +122,7 @@ function LagerFlow() {
         console.error("Error identifying inventory photo", err);
       }
 
-      if (suggestion.category_guess) {
-        const guess = suggestion.category_guess.toLowerCase();
-        const match = categories.find(
-          (c) => c.name.toLowerCase().includes(guess) || guess.includes(c.name.toLowerCase())
-        );
-        if (match) setSelectedCategoryId(match.id);
-      }
+      if (categories.some((c) => c.id === suggestion.category_id)) setSelectedCategoryId(suggestion.category_id!);
       if (suggestion.description_guess) setDescription(suggestion.description_guess);
       if (suggestion.quantity_guess) setQuantity(String(suggestion.quantity_guess));
 

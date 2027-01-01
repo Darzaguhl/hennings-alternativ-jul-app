@@ -30,9 +30,10 @@ class Provider:
     def configured(self) -> bool:
         raise NotImplementedError
 
-    def complete_json(self, *, system, user, schema, model, base_url, max_tokens):
+    def complete_json(self, *, system, user, schema, model, base_url, max_tokens, timeout=None, retries=None):
         """Ask for an answer shaped like `schema` (a pydantic model class). Returns a Completion whose
-        `data` is a dict already validated against it. Raises AIError."""
+        `data` is a dict already validated against it. `user` is the text to send, or a list of content blocks
+        (text, and images as Anthropic writes them). Raises AIError."""
         raise NotImplementedError
 
     def research(self, *, system, user, report_tool, model, max_tokens):

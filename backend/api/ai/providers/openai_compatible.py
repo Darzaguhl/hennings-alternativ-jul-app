@@ -32,6 +32,18 @@ def check_base_url(url):
     return url.rstrip("/")
 
 
+def as_openai(content):
+    """Text stays text; a list of blocks is rewritten, with images as data addresses."""
+    if isinstance(content, str):
+        return content
+    return [
+        {"type": "image_url", "image_url": {"url": f"data:{b['source']['media_type']};base64,{b['source']['data']}"}}
+        if b["type"] == "image"
+        else {"type": "text", "text": b["text"]}
+        for b in content
+    ]
+
+
 class OpenAICompatibleProvider(Provider):
     key = "openai_compatible"
     label = "OpenAI-kompatibel (OpenAI, Mistral, Azure, egen server)"
@@ -43,7 +55,7 @@ class OpenAICompatibleProvider(Provider):
         # A server of your own may need no key, so only the address and model (set per event) matter.
         return True
 
-    def complete_json(self, *, system, user, schema, model, base_url, max_tokens):
+    def complete_json(self, *, system, user, schema, model, base_url, max_tokens, timeout=None, retries=None):
         if not model:
             raise AIError("not_configured", "Skriv inn modellnavnet.")
         base = check_base_url(base_url)
@@ -59,7 +71,7 @@ class OpenAICompatibleProvider(Provider):
                     + "\n\nSvar bare med ett JSON-objekt som følger dette skjemaet:\n"
                     + json.dumps(schema.model_json_schema()),
                 },
-                {"role": "user", "content": user},
+                {"role": "user", "content": as_openai(user)},
             ],
         }
         headers = {"Content-Type": "application/json"}
@@ -67,7 +79,7 @@ class OpenAICompatibleProvider(Provider):
             headers["Authorization"] = f"Bearer {settings.AI_OPENAI_COMPATIBLE_API_KEY}"
         request = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body).encode(), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=30) as reply:
+            with urllib.request.urlopen(request, timeout=timeout or 30) as reply:
                 payload = json.load(reply)
         except urllib.error.HTTPError as err:
             raise AIError("provider_error", f"Tjenesten svarte med feil ({err.code}).")
