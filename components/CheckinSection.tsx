@@ -4,12 +4,12 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
-  SafeAreaView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { theme } from "../constants/theme";
 import { useAuth } from "../utils/AuthContext";
 import { clock, errorMessage } from "../utils/format";
