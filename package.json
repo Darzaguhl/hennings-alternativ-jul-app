@@ -15,7 +15,6 @@
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@react-native-community/datetimepicker": "9.2.1",
     "expo": "^58.1.5",
     "expo-auth-session": "~58.0.21",
     "expo-camera": "~58.0.15",
