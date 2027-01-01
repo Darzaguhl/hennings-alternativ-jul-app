@@ -51,7 +51,7 @@ def build(event, user):
     now = timezone.now()
     # A vakt is on the list until it ends. From yesterday, because one can run past midnight.
     since = today - datetime.timedelta(days=1)
-    staff = event.is_checkin_staff(user)
+    staff = event.can_run(user)
     standards = table(event)
 
     slots = [s for s in upcoming_slots(event, since) if window(s.shift)[1] > now]
@@ -121,7 +121,7 @@ def build(event, user):
 
     first_with = lambda field: next((v["id"] for v in vakter if v[field]), None)  # noqa: E731
     add("help", sum(v["open_help"] for v in vakter), URGENT, first_with("open_help"))
-    if event.is_admin(user):  # only they can answer
+    if staff:
         asked = VaktDecision.objects.filter(event=event, cancel_requested_at__isnull=False, shift__date__gte=since)
         add("cancel_requests", asked.count(), URGENT)
     critical = [v for v in vakter if v["level"] == "critical"]
@@ -134,16 +134,13 @@ def build(event, user):
         short = [v for v in vakter if v["level"] == "short"]
         add("short", len(short), NORMAL, short[0]["id"] if short else None)
         new, changed, removed = publishing.diff(event)
-        if event.can_publish(user):
-            add("unpublished", len({c.user_id for c in new + changed + removed}), NORMAL, first_with("unpublished"))
-        if event.is_admin(user):  # appointing oppgaveledere is part of the setup
-            add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
+        add("unpublished", len({c.user_id for c in new + changed + removed}), NORMAL, first_with("unpublished"))
+        add("no_leader", sum(v["no_leader"] for v in vakter), NORMAL, first_with("no_leader"))
         add("work_unowned", packages["unowned"], NORMAL)
-        if event.is_admin(user):  # the givers are theirs alone
-            due = list(Donor.objects.filter(is_active=True, next_contact_on__lte=today).values_list("id", flat=True))
-            add("followups", len(due), NORMAL)
-            if len(due) == 1:
-                items[-1]["donor"] = due[0]  # only one: the dashboard opens it straight away
+        due = list(Donor.objects.filter(is_active=True, next_contact_on__lte=today).values_list("id", flat=True))
+        add("followups", len(due), NORMAL)
+        if len(due) == 1:
+            items[-1]["donor"] = due[0]  # only one: the dashboard opens it straight away
 
     items.sort(key=lambda item: item["severity"] != URGENT)  # urgent first, otherwise as listed
     return {"items": items, "vakter": vakter, "scope": "all" if staff else "own"}

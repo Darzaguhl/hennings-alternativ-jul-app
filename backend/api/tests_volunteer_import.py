@@ -144,7 +144,7 @@ class VolunteerImportTests(ImportSetup):
         self.assertEqual(self.run_import(SimpleUploadedFile("x.pdf", b"nonsense")).status_code, 400)
 
     def test_only_an_admin_may_import(self):
-        Membership.objects.create(event=self.event, user=self.volunteer, role=Membership.ROLE_CHECKIN_STAFF)
+        Membership.objects.create(event=self.event, user=self.volunteer, role=Membership.ROLE_LEDER)
         self.client.force_authenticate(user=self.volunteer)
         response = self.run_import(xlsx([]))
         self.assertEqual(response.status_code, 403)

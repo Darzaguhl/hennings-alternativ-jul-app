@@ -82,7 +82,8 @@ class StaffItems(TodoBase):
         Donor.objects.create(name="Forfalt", next_contact_on=today - datetime.timedelta(days=30))
         item = self.items(self.admin)["followups"]
         self.assertEqual((item["count"], "donor" in item), (2, False))
-        for who in (self.door, self.leader):
+        self.assertIn("followups", self.items(self.door))
+        for who in (self.leader,):
             self.assertNotIn("followups", self.items(who), who.first_name)
 
     def test_nothing_to_do_gives_an_empty_list(self):

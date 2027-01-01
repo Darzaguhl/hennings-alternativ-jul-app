@@ -32,7 +32,7 @@ def _name(user):
     return f"{user.first_name} {user.last_name}".strip()
 
 
-def board(shift, viewer, *, runs_the_door, places_all=False):
+def board(shift, viewer, *, runs_the_door):
     """Everything the planning board shows for one vakt. No contact details.
 
     Admins and check-in staff see everyone. An oppgave leader sees who is
@@ -144,8 +144,7 @@ def board(shift, viewer, *, runs_the_door, places_all=False):
         "max_in_a_row": shift.event.max_consecutive_shifts,
         "total": len(people),
         "unplaced": sum(1 for r in people.values() if r["slot"] is None),
-        "can_place_anyone": places_all,
-        "sees_all": runs_the_door,
+        "can_place_anyone": runs_the_door,
     }
 
 

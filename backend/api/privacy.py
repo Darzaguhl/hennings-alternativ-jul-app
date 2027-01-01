@@ -1,7 +1,8 @@
 """Who may see whose details.
 
-- Eiere, admins and check-in staff see everyone: they run the roster and the door.
-- Ledere see everyone's name, phone and e-mail, but not where they live or when they were born.
+- Eiere, admins and koordinators see everyone: they run the event.
+- Ledere see their own team, like any oppgave leader. The check-in search is the exception: there they are
+  given everyone's name and e-mail, to find the person in front of them (UserViewSet.list with ?door=1).
 - A role counts only for a current arrangement (see Membership.current).
 - An oppgave leader sees their own team: the people signed up for, or placed
   on, an oppgave they lead in the active arrangement.
@@ -11,8 +12,7 @@
 
 from .models import Assignment, Membership, ShiftSignup
 
-STAFF_ROLES = [Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF, Membership.ROLE_LEDER]
-PRIVATE_DETAIL_ROLES = [Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF]
+STAFF_ROLES = Membership.RUNNING_ROLES
 
 
 def _scope(request):
@@ -44,7 +44,7 @@ def sees_private_details(request) -> bool:
     known = getattr(request, "_private_scope", None)
     if known is None:
         user = request.user
-        known = user.is_authenticated and Membership.objects.current().filter(user=user, role__in=PRIVATE_DETAIL_ROLES).exists()
+        known = user.is_authenticated and Membership.objects.current().filter(user=user, role__in=STAFF_ROLES).exists()
         request._private_scope = known
     return known
 

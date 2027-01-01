@@ -1374,11 +1374,12 @@ class AdminNoteTests(TestCase):
         self.volunteer.refresh_from_db()
         self.assertEqual(self.volunteer.admin_notes, "Great with kids, ask for again.")
 
-    def test_checkin_staff_cannot_view_or_edit_notes(self):
+    def test_a_koordinator_reads_notes_and_a_leder_does_not(self):
         client = APIClient()
         client.force_authenticate(user=self.checkin_staff)
-        response = client.get(f"/api/users/{self.volunteer.id}/notes/")
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(client.get(f"/api/users/{self.volunteer.id}/notes/").status_code, 200)
+        Membership.objects.filter(user=self.checkin_staff).update(role=Membership.ROLE_LEDER)
+        self.assertEqual(client.get(f"/api/users/{self.volunteer.id}/notes/").status_code, 403)
 
     def test_plain_volunteer_cannot_view_or_edit_notes(self):
         client = APIClient()

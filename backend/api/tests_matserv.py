@@ -100,7 +100,8 @@ class LayoutTests(Base):
         self.assertEqual(self.api.put(f"/api/events/{self.event.pk}/matserv/layout/", data, format="json").status_code, 200)
         self.assertEqual(self.event.serving_stations.count(), 2)
 
-    def test_only_an_admin_changes_the_layout(self):
+    def test_a_leder_does_not_change_the_layout(self):
+        Membership.objects.filter(user=self.staff).update(role=Membership.ROLE_LEDER)
         door = APIClient()
         door.force_authenticate(self.staff)
         self.assertEqual(door.put(f"/api/events/{self.event.pk}/matserv/layout/", matserv.layout(self.event), format="json").status_code, 403)

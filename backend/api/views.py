@@ -19,7 +19,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from . import decisions
 from .checkin import choose_vakt, is_closed, running_or_today, window
-from .live import current_shift, live, running_now, underway
+from .live import current_shift, live, running_now
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import notices
@@ -408,7 +408,7 @@ def signup_overview(request):
     event = events.first()
     if event is None:
         return Response([])
-    if not event.is_admin(request.user):
+    if not event.can_run(request.user):
         return Response({"detail": "Only an admin can see the signups."}, status=status.HTTP_403_FORBIDDEN)
     return Response(signup_log.everyone(event))
 
@@ -418,7 +418,7 @@ def _signup_event(request, value):
     event = Event.objects.filter(pk=value).first() if str(value).isdigit() else None
     if event is None:
         return None, Response({"detail": "Fant ikke arrangementet."}, status=status.HTTP_404_NOT_FOUND)
-    if not event.is_admin(request.user):
+    if not event.can_run(request.user):
         return None, Response({"detail": "Only an admin can handle the signups."}, status=status.HTTP_403_FORBIDDEN)
     return event, None
 
@@ -773,11 +773,16 @@ def _check_new_leaders(serializer, event):
     had = set(serializer.instance.leaders.values_list("pk", flat=True)) if serializer.instance else set()
     allowed = set(Membership.objects.filter(event=event, role__in=Membership.LEADING_ROLES).values_list("user_id", flat=True))
     if any(u.pk not in had and u.pk not in allowed for u in leaders):
-        raise ValidationError({"leader_ids": ["Bare ledere, admin og eiere kan være oppgaveleder. Gi personen rollen «Leder» først."]})
+        raise ValidationError({"leader_ids": ["Bare ledere, koordinatorer, admin og eiere kan være oppgaveleder. Gi personen rollen «Leder» først."]})
+
+
+def _runs_systems_anywhere(user) -> bool:
+    """Eier, admin or koordinator of a current arrangement."""
+    return user.is_authenticated and Membership.objects.current().filter(user=user, role__in=Membership.RUNNING_ROLES).exists()
 
 
 def _runs_any_event(user) -> bool:
-    """Eier, admin or leder of a current arrangement."""
+    """Holds any role above frivillig in a current arrangement."""
     return user.is_authenticated and Membership.objects.current().filter(user=user, role__in=Membership.LEADING_ROLES).exists()
 
 
@@ -908,7 +913,7 @@ def oppgave_history(request):
     a few years of real data exist -- with one or two, it's a rough
     starting point, not a forecast."""
 
-    if not _runs_any_event(request.user):
+    if not _runs_systems_anywhere(request.user):
         return Response({"detail": "Only an admin can view this."}, status=status.HTTP_403_FORBIDDEN)
 
     slots = OppgaveSlot.objects.filter(event__is_rehearsal=False).select_related("event", "skill").annotate(
@@ -972,8 +977,8 @@ class UserViewSet(viewsets.ModelViewSet):
         return UserSerializer
 
     def get_queryset(self):
-        # Who sees whom is decided in privacy.py: everyone for admins and
-        # check-in staff, their own team for leaders, otherwise only yourself.
+        # Who sees whom is decided in privacy.py: everyone for eier, admin and
+        # koordinator, their own team for leaders, otherwise only yourself.
         # Filtering (rather than refusing) keeps /api/users/<own id>/ working.
         queryset = super().get_queryset()
         if self.action == "list":
@@ -990,6 +995,16 @@ class UserViewSet(viewsets.ModelViewSet):
             if self.request.query_params.get("rehearsal") != "1":
                 queryset = queryset.exclude(email__iendswith="@" + rehearsal_module.DOMAIN)
         return queryset
+
+    def list(self, request, *args, **kwargs):
+        # The check-in search. Anyone may turn up at the door, so whoever works it is given every name and
+        # e-mail, and nothing more about them (see privacy.py).
+        if request.query_params.get("door") == "1" and _runs_any_event(request.user):
+            people = User.objects.filter(deleted_at__isnull=True)
+            if request.query_params.get("rehearsal") != "1":
+                people = people.exclude(email__iendswith="@" + rehearsal_module.DOMAIN)
+            return Response(list(people.order_by("pk").values("id", "email", "first_name", "last_name")))
+        return super().list(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         if serializer.instance != self.request.user:
@@ -1016,7 +1031,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if not own:
             raise PermissionDenied("Du kan bare laste opp ditt eget bilde.")
         if not _runs_any_event(request.user):
-            raise PermissionDenied("Bare ledere, admin og eiere har profilbilde.")
+            raise PermissionDenied("Bare ledere, koordinatorer, admin og eiere har profilbilde.")
         upload = request.FILES.get("photo")
         if upload is None:
             return Response({"detail": "Velg et bilde."}, status=status.HTTP_400_BAD_REQUEST)
@@ -1057,7 +1072,7 @@ class UserViewSet(viewsets.ModelViewSet):
         viewer may see (see profile.py)."""
 
         person = self.get_object()
-        is_admin = _is_any_event_admin(request.user)
+        is_admin = _runs_systems_anywhere(request.user)
         return Response(
             {
                 "user": MeSerializer(person, context={"request": request}).data,
@@ -1087,7 +1102,7 @@ class UserViewSet(viewsets.ModelViewSet):
         volunteer themselves can see via /me and which is embedded all over
         the API (shift participants, pool, leaders)."""
 
-        if not _is_any_event_admin(request.user):
+        if not _runs_systems_anywhere(request.user):
             return Response({"detail": "Only an event admin can view or edit notes."}, status=status.HTTP_403_FORBIDDEN)
 
         user = self.get_object()
@@ -1271,7 +1286,7 @@ class EventViewSet(viewsets.ModelViewSet):
         nothing is saved."""
 
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can import volunteers."}, status=status.HTTP_403_FORBIDDEN)
 
         upload = request.FILES.get("file")
@@ -1743,7 +1758,7 @@ class EventViewSet(viewsets.ModelViewSet):
     def matserv_layout(self, request, pk=None):
         """PUT {kitchens, dishes, stations}: the whole layout. Admins only."""
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can change this."}, status=status.HTTP_403_FORBIDDEN)
         try:
             return Response(matserv.save_layout(event, request.data))
@@ -1754,7 +1769,7 @@ class EventViewSet(viewsets.ModelViewSet):
     def matserv_demo(self, request, pk=None):
         """Fill an empty layout with the starting one (Marmorsalen, Restauranten, two kitchens). Admins only."""
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can change this."}, status=status.HTTP_403_FORBIDDEN)
         try:
             return Response(matserv.load_demo(event), status=status.HTTP_201_CREATED)
@@ -1857,7 +1872,7 @@ class EventViewSet(viewsets.ModelViewSet):
         event = self.get_object()
         if not _can_view_pool(event, request.user):
             return Response({"detail": "Only staff or an oppgave leader can see this."}, status=status.HTTP_403_FORBIDDEN)
-        return Response(leader_grid(event, request.user, can_edit=event.is_admin(request.user), request=request))
+        return Response(leader_grid(event, request.user, can_edit=event.can_run(request.user), request=request))
 
     @action(detail=True, methods=["post"], url_path="help")
     def ask_for_help(self, request, pk=None):
@@ -1870,7 +1885,7 @@ class EventViewSet(viewsets.ModelViewSet):
         )
         if slot.skill.is_flexible:
             return Response({"detail": "Velg en bestemt oppgave."}, status=status.HTTP_400_BAD_REQUEST)
-        if not (event.runs_oppgaver(request.user) or slot.is_led_by(request.user)):
+        if not (event.can_run(request.user) or slot.is_led_by(request.user)):
             return Response({"detail": "Du kan bare hente hjelp til oppgaver du leder."}, status=status.HTTP_403_FORBIDDEN)
         try:
             needed = int(request.data.get("needed"))
@@ -1898,7 +1913,7 @@ class EventViewSet(viewsets.ModelViewSet):
         those waiting with no oppgave."""
         event = self.get_object()
         ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
-        runs_the_door = event.runs_oppgaver(request.user)
+        runs_the_door = event.can_run(request.user)
         if not (runs_the_door or ask.shift.is_led_by(request.user)):
             return Response({"detail": "Only staff or an oppgave leader can answer."}, status=status.HTTP_403_FORBIDDEN)
         user_id = request.data.get("user_id")
@@ -1916,7 +1931,7 @@ class EventViewSet(viewsets.ModelViewSet):
         whoever asked, or staff."""
         event = self.get_object()
         ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
-        if not (event.runs_oppgaver(request.user) or ask.oppgave_slot.is_led_by(request.user)
+        if not (event.can_run(request.user) or ask.oppgave_slot.is_led_by(request.user)
                 or ask.requested_by_id == request.user.pk):
             return Response({"detail": "Du kan ikke lukke denne."}, status=status.HTTP_403_FORBIDDEN)
         if ask.closed_at is None:
@@ -1975,7 +1990,7 @@ class EventViewSet(viewsets.ModelViewSet):
         event = self.get_object()
         if request.method == "GET":
             if not event.can_run(request.user):
-                return Response({"detail": "Bare ledere kan se historikken."}, status=status.HTTP_403_FORBIDDEN)
+                return Response({"detail": "Bare eier, admin og koordinator kan se historikken."}, status=status.HTTP_403_FORBIDDEN)
             entries = incidents.log(list(event.shifts.all()), request.user, runs_the_door=True)
             return Response({"log": entries, "incident_kinds": _incident_kinds()})
         shift = get_object_or_404(Shift, pk=_as_id(request.data.get("shift")), event=event)
@@ -2158,7 +2173,7 @@ class EventViewSet(viewsets.ModelViewSet):
         """POST {from_event}: copy an earlier event's arbeidspakker (and their tasks) onto the vakter here with the
         same titles. Admins only. Nothing that was done comes along. Returns how many were copied and skipped."""
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only an admin can do this."}, status=status.HTTP_403_FORBIDDEN)
         source = get_object_or_404(Event, pk=request.data.get("from_event") or 0)
         if source.pk == event.pk:
@@ -2184,7 +2199,7 @@ class EventViewSet(viewsets.ModelViewSet):
         since the plan was last published, and how many people that is. Numbers only. For the people who
         run the planning (admins and the door staff), not leaders."""
         event = self.get_object()
-        if not event.is_checkin_staff(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only staff can see this."}, status=status.HTTP_403_FORBIDDEN)
         new, changed, removed = publishing.diff(event)
         people = {c.user_id for c in new + changed + removed}
@@ -2204,7 +2219,7 @@ class EventViewSet(viewsets.ModelViewSet):
         """«Publiser»: tell every volunteer whose placement is new, changed or removed since last time, by
         e-mail (and a notification for those with the app). Only the differences are sent."""
         event = self.get_object()
-        if not event.can_publish(request.user):
+        if not event.can_run(request.user):
             return Response({"detail": "Only staff can publish."}, status=status.HTTP_403_FORBIDDEN)
         publication = publishing.publish(event, request.user)
         if publication is None:
@@ -2386,7 +2401,7 @@ class EventViewSet(viewsets.ModelViewSet):
         oppgave_slot = get_object_or_404(OppgaveSlot, pk=oppgave_slot_id, event=event)
         shift = oppgave_slot.shift
 
-        if not (event.runs_oppgaver(request.user) or oppgave_slot.is_led_by(request.user)):
+        if not (event.can_run(request.user) or oppgave_slot.is_led_by(request.user)):
             return Response(
                 {"detail": "Bare eier, admin, koordinator eller lederen for oppgaven kan plassere."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -2435,7 +2450,7 @@ class EventViewSet(viewsets.ModelViewSet):
         staff."""
 
         event = self.get_object()
-        if not event.is_admin(request.user):
+        if not (event.is_admin(request.user) or (request.method == "GET" and event.can_run(request.user))):
             return Response({"detail": "Only an admin can manage members."}, status=status.HTTP_403_FORBIDDEN)
 
         if request.method == "GET":
@@ -2491,7 +2506,7 @@ class EventViewSet(viewsets.ModelViewSet):
         removed_user = membership.user
         removed_role = membership.role
         membership.delete()
-        if removed_role in Membership.LEADING_ROLES and not event.can_run(removed_user):
+        if removed_role in Membership.LEADING_ROLES and not event.is_checkin_staff(removed_user):
             for slot in OppgaveSlot.objects.filter(event=event, shift__date__gte=timezone.localdate(), leaders=removed_user):
                 slot.leaders.remove(removed_user)
         if removed_role in (Membership.ROLE_OWNER, Membership.ROLE_ADMIN) and removed_user != request.user:
@@ -2682,21 +2697,18 @@ class ShiftViewSet(viewsets.ModelViewSet):
             instance.delete()
 
     def _planner(self, shift):
-        """(may open the board, sees everyone on it, may place anyone). Beforehand whoever runs the event plans it;
-        while it is underway a leder, like any oppgave leader, moves only their own."""
-        user = self.request.user
-        sees_all = shift.event.is_checkin_staff(user)
-        places_all = shift.event.runs_oppgaver(user) or (sees_all and not underway(shift))
-        return sees_all or shift.is_led_by(user), sees_all, places_all
+        """(may open the board, may place anyone). A leder plans the oppgaver they lead, like any oppgave leader."""
+        runs_it = shift.event.can_run(self.request.user)
+        return runs_it or shift.is_led_by(self.request.user), runs_it
 
     @action(detail=True, methods=["get"], url_path="board")
     def board(self, request, pk=None):
         """Who has signed up for this vakt and where each one is placed."""
         shift = self.get_object()
-        allowed, sees_all, places_all = self._planner(shift)
+        allowed, runs_the_door = self._planner(shift)
         if not allowed:
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
-        return Response(board(shift, request.user, runs_the_door=sees_all, places_all=places_all))
+        return Response(board(shift, request.user, runs_the_door=runs_the_door))
 
     @staticmethod
     def _on_vakt(shift):
@@ -2738,7 +2750,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
         if not isinstance(user_ids, list) or not user_ids or not all(isinstance(i, int) for i in user_ids):
             return Response({"detail": "user_ids må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
         rows = Assignment.objects.filter(shift=shift, user_id__in=user_ids)
-        if not event.runs_oppgaver(request.user):
+        if not event.can_run(request.user):
             if not shift.is_led_by(request.user):
                 return Response({"detail": "Bare eier, admin, koordinator eller oppgavelederen kan merke andre."}, status=403)
             rows = rows.filter(oppgave_slot__leaders=request.user)
@@ -2752,7 +2764,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
     def suggest(self, request, pk=None):
         """A proposed placement of everyone still unplaced. Saves nothing."""
         shift = self.get_object()
-        if not self._planner(shift)[2]:
+        if not shift.event.can_run(request.user):
             return Response({"detail": "Du kan ikke plassere alle på denne vakten."}, status=403)
         return Response(suggest(shift))
 
@@ -2762,7 +2774,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
         people still unplaced, and only where there is room: if the board has
         changed since the suggestion was made, nothing is placed."""
         shift = self.get_object()
-        if not self._planner(shift)[2]:
+        if not shift.event.can_run(request.user):
             return Response({"detail": "Du kan ikke plassere alle på denne vakten."}, status=403)
         rows = request.data.get("placements")
         valid = isinstance(rows, list) and rows and all(
@@ -2807,12 +2819,11 @@ class ShiftViewSet(viewsets.ModelViewSet):
         """POST {user_ids: [...], slot: id | null}: put people on an oppgave of
         this vakt, or take them off. All of them or none.
 
-        Eier, admin and koordinator may move anyone, and a leder may until the vakt
-        is underway. Otherwise one takes unplaced people into an oppgave one leads
-        and releases one's own."""
+        Eier, admin and koordinator may move anyone. An oppgave leader may take
+        unplaced people into their own oppgave and release their own."""
 
         shift = self.get_object()
-        allowed, _, places_all = self._planner(shift)
+        allowed, runs_the_door = self._planner(shift)
         if not allowed:
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
 
@@ -2840,7 +2851,7 @@ class ShiftViewSet(viewsets.ModelViewSet):
                 a.user_id: a
                 for a in Assignment.objects.filter(shift=shift, user_id__in=user_ids).select_related("oppgave_slot")
             }
-            if not places_all:
+            if not runs_the_door:
                 if slot and not slot.is_led_by(request.user):
                     return Response({"detail": "Du kan bare plassere på dine egne oppgaver."}, status=403)
                 if any(not a.oppgave_slot.is_led_by(request.user) for a in current.values()):
@@ -3013,7 +3024,10 @@ class OppgaveSlotViewSet(viewsets.ModelViewSet):
         # just an event admin) could PATCH another event's oppgave slot's
         # capacity, or even repoint its shift/skill. Same admin-only gate
         # as perform_create/perform_destroy.
-        if not serializer.instance.shift.event.is_admin(self.request.user):
+        event = serializer.instance.shift.event
+        # Who leads an oppgave is part of running the event; the rest of the slot is its setup.
+        only_leaders = set(serializer.validated_data) <= {"leaders"}
+        if not (event.is_admin(self.request.user) or (only_leaders and event.can_run(self.request.user))):
             raise PermissionDenied("Only an admin can edit oppgave slots.")
         _check_new_leaders(serializer, serializer.instance.event)
         serializer.save()
@@ -3168,7 +3182,7 @@ class X1SignupViewSet(viewsets.ModelViewSet):
         event_id = self.request.query_params.get("event")
         if event_id:
             queryset = queryset.filter(event_id=event_id)
-        if not _is_any_event_admin(self.request.user):
+        if not _runs_systems_anywhere(self.request.user):
             queryset = queryset.filter(user=self.request.user)
         return queryset
 
@@ -3197,7 +3211,7 @@ class X1SignupViewSet(viewsets.ModelViewSet):
             raise ValidationError("Allerede meldt på som vaktleder (X1) for dette arrangementet.")
 
     def perform_destroy(self, instance):
-        if instance.user != self.request.user and not _is_any_event_admin(self.request.user):
+        if instance.user != self.request.user and not _runs_systems_anywhere(self.request.user):
             raise PermissionDenied("You can only withdraw your own X1 signup.")
         instance.delete()
 
@@ -3213,17 +3227,17 @@ class InventoryCategoryViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def perform_create(self, serializer):
-        if not _is_any_event_admin(self.request.user):
+        if not _runs_systems_anywhere(self.request.user):
             raise PermissionDenied("Only an admin can add inventory categories.")
         serializer.save()
 
     def perform_update(self, serializer):
-        if not _is_any_event_admin(self.request.user):
+        if not _runs_systems_anywhere(self.request.user):
             raise PermissionDenied("Only an admin can edit inventory categories.")
         serializer.save()
 
     def perform_destroy(self, instance):
-        if not _is_any_event_admin(self.request.user):
+        if not _runs_systems_anywhere(self.request.user):
             raise PermissionDenied("Only an admin can delete inventory categories.")
         # InventoryItem.category is on_delete=PROTECT (see its docstring --
         # deleting a category should never silently take a whole history
@@ -3389,7 +3403,7 @@ class CommendationViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         admin_event_ids = Membership.objects.filter(
-            user=user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]
+            user=user, role__in=Membership.RUNNING_ROLES
         ).values("event_id")
         queryset = Commendation.objects.select_related(
             "user", "flagged_by", "shift", "oppgave_slot__skill"
@@ -3407,7 +3421,7 @@ class CommendationViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        is_admin = shift.event.is_admin(requester)
+        is_admin = shift.event.can_run(requester)
         if not (is_admin or shift.is_led_by(requester)):
             raise PermissionDenied("Only an admin or this oppgave's leader can flag someone.")
         if person.pk == requester.pk:
@@ -3423,7 +3437,7 @@ class CommendationViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         flag = serializer.instance
-        if not (flag.event.is_admin(self.request.user) or flag.flagged_by_id == self.request.user.pk):
+        if not (flag.event.can_run(self.request.user) or flag.flagged_by_id == self.request.user.pk):
             raise PermissionDenied("Only an admin or the leader who flagged them can edit this.")
         # Only the note is editable -- who/where the flag is about is fixed
         # at creation, so a flag can't be re-pointed at someone else.
@@ -3432,7 +3446,7 @@ class CommendationViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def perform_destroy(self, instance):
-        if not (instance.event.is_admin(self.request.user) or instance.flagged_by_id == self.request.user.pk):
+        if not (instance.event.can_run(self.request.user) or instance.flagged_by_id == self.request.user.pk):
             raise PermissionDenied("Only an admin or the leader who flagged them can remove this.")
         instance.delete()
 
@@ -3455,7 +3469,7 @@ class RatingViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         admin_event_ids = Membership.objects.filter(
-            user=user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]
+            user=user, role__in=Membership.RUNNING_ROLES
         ).values("event_id")
         queryset = Rating.objects.select_related("user", "rated_by", "shift", "oppgave_slot__skill").filter(
             Q(event_id__in=admin_event_ids)
@@ -3475,7 +3489,7 @@ class RatingViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        is_admin = shift.event.is_admin(requester)
+        is_admin = shift.event.can_run(requester)
         if not (is_admin or shift.is_led_by(requester)):
             raise PermissionDenied("Only an admin or this oppgave's leader can rate someone.")
         if person.pk == requester.pk:
@@ -3493,7 +3507,7 @@ class RatingViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         rating = serializer.instance
-        if not (rating.event.is_admin(self.request.user) or rating.rated_by_id == self.request.user.pk):
+        if not (rating.event.can_run(self.request.user) or rating.rated_by_id == self.request.user.pk):
             raise PermissionDenied("Only an admin or the leader who gave this rating can edit it.")
         # Only level and note are editable -- who/where the rating is about
         # is fixed at creation, so it can't be re-pointed at someone else.
@@ -3502,7 +3516,7 @@ class RatingViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def perform_destroy(self, instance):
-        if not (instance.event.is_admin(self.request.user) or instance.rated_by_id == self.request.user.pk):
+        if not (instance.event.can_run(self.request.user) or instance.rated_by_id == self.request.user.pk):
             raise PermissionDenied("Only an admin or the leader who gave this rating can remove it.")
         instance.delete()
 
@@ -3521,7 +3535,7 @@ class StandingViewSet(viewsets.ViewSet):
     def _rows(self, request):
         admin_event_ids = list(
             Membership.objects.filter(
-                user=request.user, role__in=[Membership.ROLE_OWNER, Membership.ROLE_ADMIN]
+                user=request.user, role__in=Membership.RUNNING_ROLES
             ).values_list("event_id", flat=True)
         )
         if not admin_event_ids:

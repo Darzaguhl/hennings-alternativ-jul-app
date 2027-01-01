@@ -11,7 +11,6 @@ from collections import defaultdict
 
 from django.utils import timezone
 
-from . import checkin
 from .decisions import approved_only
 from .inarow import around
 from .help import suggestions
@@ -49,20 +48,15 @@ def running_now(shifts, now=None):
     return [coming] if coming else []
 
 
-def underway(shift, now=None):
-    """From when check-in opens until the vakt ends: people are arriving or at work."""
-    return checkin.window(shift)[0] <= (now or timezone.now()) <= window(shift)[1]
-
-
 def live(shift, viewer, *, runs_the_door):
     """Every oppgave of the vakt as a station. Those who run the event or the door
     see the people at all of them; an oppgave leader without such a role sees the
     people at their own, and only numbers for the rest. Seeing is not acting: see
-    Event.runs_oppgaver."""
+    Event.can_run."""
     slots = [s for s in shift.oppgave_slots.select_related("skill").prefetch_related("leaders") if not s.skill.is_flexible]
     led = {s.pk for s in slots if any(u.pk == viewer.pk for u in s.leaders.all())}
 
-    acts = shift.event.runs_oppgaver(viewer)
+    acts = shift.event.can_run(viewer)
 
     explicit = shift.event.station_checkin
     arrived_ids = set(EventCheckIn.objects.filter(shift=shift).values_list("user_id", flat=True))

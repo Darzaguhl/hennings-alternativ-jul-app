@@ -160,14 +160,14 @@ the admin dashboard.
   sign-in through Microsoft Entra External ID (`social.py`, `social_views.py`)
   when the server says it is set up; see [docs/azure-login-setup.md](docs/azure-login-setup.md).
 - **Who sees what about a person is decided in `privacy.py`.** Eiere, admins and
-  check-in staff see everyone; ledere see name, phone and e-mail but not address,
-  birthdate or `about`; an oppgave leader sees their own team; everyone else only
-  themselves. `UserSerializer` is embedded broadly (participants, leaders, pool,
+  koordinators see everyone; ledere and oppgave leaders see their own team, without
+  address, birthdate or `about`; everyone else only themselves. The exception is the
+  check-in search (`/api/users/?door=1`, any role): every name and e-mail, nothing else. `UserSerializer` is embedded broadly (participants, leaders, pool,
   assignments) and blanks everything but the name for a viewer who may not see that
   person. Phone, address, birthdate, `about`, `participation_years` and the photo
   live only on `MeSerializer` (see `UserViewSet.get_serializer_class`). A new
   personal field goes on `MeSerializer`, not `UserSerializer`, and needs a decision
-  on whether ledere may read it.
+  on whether a team's leader may read it.
 - **`ShiftConflict` is admin-curated, not computed from time overlap.**
   Two shifts can legitimately overlap in time and still be a fine
   combination (see the model's docstring) — don't "simplify" conflict logic
@@ -192,13 +192,14 @@ the admin dashboard.
   in memory. "Address" means Cloudflare's `CF-Connecting-IP` (`ClientAddressMixin`;
   give every new per-address limit that mixin). The rest of the API relies on `IsAuthenticated` and isn't
   separately throttled. A new public endpoint should probably get its own scope.
-- **Roles:** `Event.is_admin` (eier, admin) guards the setup; `can_run` adds leder, for running the event;
-  `runs_oppgaver` (eier, admin, koordinator) is who may change any oppgave on the night. A leder sees every
-  oppgave in Drift and Live and changes only those they lead; on the planning board they place anyone until
-  check-in opens, then only their own.
-  `is_checkin_staff` adds koordinator to `can_run`; `can_publish` is admin or koordinator. A new endpoint needs one of
-  these on purpose. Checks that aren't about one event use `Membership.objects.current()`, never
-  `Membership.objects`, so a role runs out with its arrangement.
+- **Roles are a ladder**; each can do what the ones below can. **Eier and admin** set the arrangement up and give roles
+  (`Event.is_admin`), and erase or delete people. **Koordinator** (`checkin_staff` in the code) runs all the systems:
+  påmeldinger, planning, publishing, innsjekk, Drift, matplan, lager, booking, givers, and everything about the
+  volunteers (`Event.can_run`). **Leder** has their own oppgave before and during a vakt, and also sees every oppgave
+  on the night, checks people in and reports hendelser (`Event.is_checkin_staff`: koordinator and up, plus leder. It is
+  the door and the night view, never a right to change an oppgave one doesn't lead). A new endpoint needs one of these
+  on purpose. Checks that aren't about one event use `Membership.objects.current()`, never `Membership.objects`, so a
+  role runs out with its arrangement.
 - **Requests run side by side** (`gunicorn.conf.py`: one process, eight
   threads). Code that reads, decides and then saves must lock a row first
   (`select_for_update(no_key=True)` inside `transaction.atomic`) or rely on a

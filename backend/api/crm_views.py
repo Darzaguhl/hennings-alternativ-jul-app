@@ -34,7 +34,7 @@ from .crm_serializers import (
 from . import donor_inbox, signup_mail
 from .ai import AIError
 from .models import Donor, DonorContact, DonorMessage, DonorNote, FoodItem, GuestCount, PlanLine
-from .views import _is_any_event_admin
+from .views import _runs_systems_anywhere
 
 MAX_IMPORT_BYTES = 10 * 1024 * 1024
 
@@ -43,7 +43,7 @@ class IsCrmAdmin(permissions.BasePermission):
     message = "Only an admin can use the CRM."
 
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and _is_any_event_admin(request.user))
+        return bool(request.user and request.user.is_authenticated and _runs_systems_anywhere(request.user))
 
 
 def _year_param(request, default=None):

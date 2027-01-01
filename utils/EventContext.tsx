@@ -8,8 +8,9 @@ interface EventState {
   shifts: Shift[];
   loading: boolean;
   error: string | null;
-  /** Runs check-in (admins included). */
+  /** Works the door and sees the night: eier, admin, koordinator and leder. */
   isStaff: boolean;
+  /** May act on every oppgave: eier, admin and koordinator. */
   runsOppgaver: boolean;
   /** Leads at least one oppgave. */
   isLeader: boolean;
@@ -61,9 +62,10 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     const event = events.find((e) => e.is_active) ?? events[0] ?? null;
     const isOwner = event?.viewer_role === "owner";
     const isAdmin = isOwner || event?.viewer_role === "admin";
-    // A leder runs the night like an admin; the server says the same (Event.is_checkin_staff).
-    const isStaff = isAdmin || event?.viewer_role === "checkin_staff" || event?.viewer_role === "leder";
-    const runsOppgaver = event?.viewer_runs_oppgaver ?? false;
+    // Eier, admin and koordinator («checkin_staff») run every oppgave (Event.can_run on the server). A leder works the
+    // door and sees the night too, but changes only the oppgaver they lead (Event.is_checkin_staff).
+    const runsOppgaver = isAdmin || event?.viewer_role === "checkin_staff";
+    const isStaff = runsOppgaver || event?.viewer_role === "leder";
     const isLeader = shifts.some((s) => s.is_led_by_viewer);
     return {
       event,

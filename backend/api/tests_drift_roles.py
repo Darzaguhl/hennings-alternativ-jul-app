@@ -80,10 +80,11 @@ class ALederLooksOnTests(RolesBase):
         )
         self.assertEqual(reply.status_code, 201, reply.data)
 
-    def test_the_event_says_who_may_act_on_everything(self):
-        for who, expected in ((self.onlooker, False), (self.leader, False), (self.admin, True), (self.door, True)):
+    def test_the_event_says_which_role_one_has(self):
+        for who, expected in ((self.onlooker, {"leder"}), (self.leader, {"shift_leader"}), (self.door, {"checkin_staff"}),
+                              (self.admin, {"admin", "owner"})):
             self.client.force_authenticate(user=who)
-            self.assertIs(self.client.get(self.event_url("")).data["viewer_runs_oppgaver"], expected, who)
+            self.assertIn(self.client.get(self.event_url("")).data["viewer_role"], expected, who)
 
 
 class ALederWithAnOppgaveTests(RolesBase):
@@ -112,15 +113,21 @@ class EierAdminAndKoordinatorTests(RolesBase):
 
 
 class PlanningBeforehandTests(RolesBase):
-    def test_a_leder_still_places_anyone_until_check_in_opens(self):
+    def setUp(self):
+        super().setUp()
         self.shift.date = timezone.localdate() + datetime.timedelta(days=7)
         self.shift.save()
-        self.assertEqual(self.place(self.onlooker, self.bo, self.hosting).status_code, 200)
-        self.client.force_authenticate(user=self.onlooker)
-        board = self.client.get(f"/api/shifts/{self.shift.id}/board/").data
-        self.assertEqual((board["can_place_anyone"], board["sees_all"]), (True, True))
 
-    def test_the_board_says_so_once_it_is_underway(self):
-        self.client.force_authenticate(user=self.onlooker)
-        board = self.client.get(f"/api/shifts/{self.shift.id}/board/").data
-        self.assertEqual((board["can_place_anyone"], board["sees_all"]), (False, True))
+    def board(self, who):
+        self.client.force_authenticate(user=who)
+        return self.client.get(f"/api/shifts/{self.shift.id}/board/")
+
+    def test_a_leder_plans_only_their_own_oppgave(self):
+        self.assertEqual(self.board(self.onlooker).status_code, 403)  # leads nothing
+        self.assertEqual(self.place(self.onlooker, self.bo, self.hosting).status_code, 403)
+        self.assertFalse(self.board(self.leader).data["can_place_anyone"])
+        self.assertTrue(self.board(self.door).data["can_place_anyone"])
+
+    def test_only_those_who_run_the_event_publish(self):
+        self.assertEqual(self.post(self.onlooker, self.event_url("placements/publish/")).status_code, 403)
+        self.assertNotEqual(self.post(self.door, self.event_url("placements/publish/")).status_code, 403)

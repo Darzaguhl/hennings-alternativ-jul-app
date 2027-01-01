@@ -64,7 +64,7 @@ def _there(shift, user_id):
 
 
 def may_answer(event, by, slot):
-    return event.runs_oppgaver(by) or slot.is_led_by(by)
+    return event.can_run(by) or slot.is_led_by(by)
 
 
 def _full(slot):

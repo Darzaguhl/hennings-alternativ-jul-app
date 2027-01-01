@@ -90,13 +90,13 @@ class DriveRunViewSet(viewsets.ViewSet):
 
     def _event(self, pk):
         event = get_object_or_404(Event, pk=pk if str(pk).isdigit() else 0)
-        if not event.is_admin(self.request.user):
+        if not event.can_run(self.request.user):
             raise PermissionDenied(_NO)
         return event
 
     def _run(self, pk):
         run = get_object_or_404(_runs(), pk=pk)
-        if not run.event.is_admin(self.request.user):
+        if not run.event.can_run(self.request.user):
             raise PermissionDenied(_NO)
         return run
 
@@ -176,7 +176,7 @@ class DriveStopViewSet(viewsets.ViewSet):
     @transaction.atomic
     def partial_update(self, request, pk=None):
         stop = self._stop(pk)
-        admin = stop.run.event.is_admin(request.user)
+        admin = stop.run.event.can_run(request.user)
         if not admin and not drives.visible_to(request.user).filter(pk=stop.run_id).exists():
             raise PermissionDenied(_NO)
         edits = {k: v for k, v in request.data.items() if k in DriveStopSerializer.Meta.fields and k != "id"}
@@ -194,7 +194,7 @@ class DriveStopViewSet(viewsets.ViewSet):
     @transaction.atomic
     def destroy(self, request, pk=None):
         stop = self._stop(pk)
-        if not stop.run.event.is_admin(request.user):
+        if not stop.run.event.can_run(request.user):
             raise PermissionDenied(_NO)
         run = stop.run
         stop.delete()

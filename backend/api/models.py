@@ -333,30 +333,18 @@ class Event(models.Model):
         return self.memberships.filter(user=user, role=Membership.ROLE_ADMIN).exists()
 
     def can_run(self, user) -> bool:
-        """Runs the event: eier, admin or leder. Changing its setup still takes is_admin."""
+        """Runs all the systems of the event: eier, admin and koordinator. Setting it up, and giving roles, still
+        takes is_admin."""
+        if not user.is_authenticated:
+            return False
+        return self.memberships.filter(user=user, role__in=Membership.RUNNING_ROLES).exists()
+
+    def is_checkin_staff(self, user) -> bool:
+        """At the door and on the night: those who run the event, and ledere. A leder sees every oppgave there
+        and changes only the ones they lead."""
         if not user.is_authenticated:
             return False
         return self.memberships.filter(user=user, role__in=Membership.LEADING_ROLES).exists()
-
-    def is_checkin_staff(self, user) -> bool:
-        if not user.is_authenticated:
-            return False
-        roles = (*Membership.LEADING_ROLES, Membership.ROLE_CHECKIN_STAFF)
-        return self.memberships.filter(user=user, role__in=roles).exists()
-
-    def runs_oppgaver(self, user) -> bool:
-        """Who may act on every oppgave on the night: eier, admin and koordinator. A leder sees them all and
-        acts only on the ones they lead."""
-        if not user.is_authenticated:
-            return False
-        roles = (Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF)
-        return self.memberships.filter(user=user, role__in=roles).exists()
-
-    def can_publish(self, user) -> bool:
-        """Publishing writes to everyone: admins and koordinators, not ledere."""
-        if self.is_admin(user):
-            return True
-        return user.is_authenticated and self.memberships.filter(user=user, role=Membership.ROLE_CHECKIN_STAFF).exists()
 
 
 class MembershipQuerySet(models.QuerySet):
@@ -405,7 +393,8 @@ class Membership(models.Model):
 
     MAX_OWNERS = 2
     LASTS_DAYS = 90
-    LEADING_ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_LEDER)  # who may be oppgaveleder
+    RUNNING_ROLES = (ROLE_OWNER, ROLE_ADMIN, ROLE_CHECKIN_STAFF)  # run all the systems
+    LEADING_ROLES = (*RUNNING_ROLES, ROLE_LEDER)  # may be oppgaveleder, and work the door
 
     class Meta:
         unique_together = ("event", "user", "role")

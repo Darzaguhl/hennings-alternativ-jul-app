@@ -107,7 +107,9 @@ class IncidentTests(VaktBase):
     def test_historikk_holds_everything_for_those_who_run_the_event(self):
         self.report(self.kitchen)
         url = f"/api/events/{self.event.id}/incidents/"
-        self.client.force_authenticate(self.boss)
+        self.client.force_authenticate(self.boss)  # a leder
+        self.assertEqual(self.client.get(url).status_code, 403)
+        Membership.objects.filter(user=self.boss).update(role=Membership.ROLE_CHECKIN_STAFF)
         self.assertEqual([e["text"] for e in self.client.get(url).data["log"]], ["Krangel ved døren"])
         self.client.force_authenticate(self.kitchen)
         self.assertEqual(self.client.get(url).status_code, 403)

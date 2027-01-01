@@ -263,7 +263,7 @@ class CopyingFromLastYear(WorkBase):
         self.assertEqual(WorkPackage.objects.filter(event=self.event).count(), 1)
 
     def test_admins_only_and_from_another_event(self):
-        self.assertEqual(self.copy(who=self.door).status_code, 403)  # Koordinator runs the door but is not an admin
         self.assertEqual(self.copy(who=self.leader).status_code, 403)
         self.assertEqual(self.copy(source=self.event).status_code, 400)
         self.assertEqual(self.api(self.admin).post(f"/api/events/{self.event.pk}/work-packages/copy/", {"from_event": 99999}, format="json").status_code, 404)
+        self.assertNotEqual(self.copy(who=self.door).status_code, 403)  # Koordinator runs all the systems

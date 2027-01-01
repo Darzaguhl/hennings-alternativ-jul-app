@@ -125,8 +125,6 @@ export interface AppEvent {
   date?: string;
   is_active?: boolean;
   viewer_role?: string | null;
-  // May act on every oppgave on the night (eier, admin, koordinator), not only those they lead.
-  viewer_runs_oppgaver?: boolean;
 }
 
 // «Hendelser»: what the leaders tell each other during a vakt. The same list as on Live in the dashboard.
