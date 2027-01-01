@@ -1,7 +1,7 @@
 import datetime
 
 from django.utils import timezone
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APITestCase
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -137,3 +137,16 @@ class AdminErasureTests(ErasureBase):
 
     def test_an_unknown_person_is_a_404(self):
         self.assertEqual(self.erase(self.admin, User(pk=999999)).status_code, 404)
+
+
+class RemovedAccountTests(APITestCase):
+    def test_renewing_the_login_of_an_account_that_is_gone_says_not_signed_in(self):
+        """Not «Slett konto», which keeps the row: the row itself removed, as from Django admin."""
+        user = User.objects.create_user(username="borte@example.com", email="borte@example.com", password="pw")
+        refresh = RefreshToken.for_user(user)
+        user.delete()
+
+        response = APIClient().post("/api/token/refresh/", {"refresh": str(refresh)}, format="json")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.data["code"], "no_active_account")
