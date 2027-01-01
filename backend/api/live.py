@@ -14,7 +14,7 @@ from django.utils import timezone
 from .decisions import approved_only
 from .inarow import around
 from .help import suggestions
-from .models import Assignment, EventCheckIn, HelpRequest, ShiftSignup, User
+from .models import Assignment, EventCheckIn, FloorRequest, HelpRequest, ShiftSignup, User
 from .placement import _name
 from .staffing import needs, status, table
 
@@ -58,8 +58,17 @@ def live(shift, viewer, *, runs_the_door):
     explicit = shift.event.station_checkin
     arrived_ids = set(EventCheckIn.objects.filter(shift=shift).values_list("user_id", flat=True))
 
+    open_floor = list(FloorRequest.objects.filter(shift=shift, ended_at__isnull=True).select_related("mate"))
+    pauses = {
+        r.user_id: r.pk
+        for r in open_floor
+        if r.kind == FloorRequest.KIND_PAUSE and r.status == FloorRequest.STATUS_APPROVED
+    }
+
     def at_station(assignment):
-        # Implicit: arriving is enough. Explicit: they, or a leader, said so.
+        # Nobody on pause is there. Else implicit: arriving is enough. Explicit: they, or a leader, said so.
+        if assignment.user_id in pauses:
+            return False
         return assignment.user_id in arrived_ids if not explicit else assignment.on_station_at is not None
     by_slot = defaultdict(list)
     placed = set()
@@ -95,6 +104,7 @@ def live(shift, viewer, *, runs_the_door):
             "planned": len(rows),
             "arrived": sum(1 for a in rows if a.user_id in arrived_ids),
             "on_station": on_station,
+            "resting": sum(1 for a in rows if a.user_id in pauses),
         }
         if runs_the_door or slot.pk in led:
             station["people"] = sorted(
@@ -104,6 +114,7 @@ def live(shift, viewer, *, runs_the_door):
                         "name": label(a.user),
                         "arrived": a.user_id in arrived_ids,
                         "on_station": at_station(a),
+                        "pause_id": pauses.get(a.user_id),
                         **strain[a.user_id],
                     }
                     for a in rows
@@ -113,6 +124,28 @@ def live(shift, viewer, *, runs_the_door):
         stations.append(station)
 
     waiting = User.objects.filter(pk__in=arrived_ids - placed)
+
+    # «Pause» and «Bytte oppgave» waiting for an answer, for those who may give it.
+    current = {a.user_id: a for rows in by_slot.values() for a in rows}
+    requests = [
+        {
+            "id": r.pk,
+            "kind": r.kind,
+            "status": r.status,
+            "name": label(current[r.user_id].user),
+            "slot": current[r.user_id].oppgave_slot_id,
+            "to_slot": r.to_slot_id,
+            "note": r.note,
+            # Who they want to change spot with; that one answers before the leader can say yes.
+            "mate": label(r.mate) if r.mate_id else "",
+            # Whether they are in their oppgave's «på plass» now, so the answer's effect can be shown.
+            "counted": at_station(current[r.user_id]),
+        }
+        for r in open_floor
+        if r.status in (FloorRequest.STATUS_MATE, FloorRequest.STATUS_WAITING, FloorRequest.STATUS_LATER)
+        and r.user_id in current
+        and (runs_the_door or current[r.user_id].oppgave_slot_id in led)
+    ]
 
     # «Hent hjelp»: what the leaders have asked for, and who could be spared.
     asks = []
@@ -156,6 +189,7 @@ def live(shift, viewer, *, runs_the_door):
         "arrived": len(arrived_ids),
         "on_station": sum(s["on_station"] for s in stations),
         "help": asks,
+        "requests": requests,
         # Staff may send anyone who is there; a leader only their own people.
         "staff": runs_the_door,
         "unplaced_arrived": sorted(({"id": u.pk, "name": label(u)} for u in waiting), key=lambda p: p["name"].lower()),

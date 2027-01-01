@@ -44,6 +44,7 @@ from .ai.tasks import TASKS as AI_TASKS
 from .checkin_code import current as current_code, is_valid as is_valid_code
 from .erasure import ErasureError, erase_user
 from .help import HelpError, send as send_help
+from . import floor
 from . import incidents
 from . import wall
 from .push import valid_token
@@ -71,6 +72,7 @@ from .models import (
     ServingStation,
     Event,
     EventCheckIn,
+    FloorRequest,
     HelpRequest,
     Incident,
     Invite,
@@ -1921,6 +1923,49 @@ class EventViewSet(viewsets.ModelViewSet):
             ask.closed_at = timezone.now()
             ask.save(update_fields=["closed_at"])
         return Response({"open": False})
+
+    @action(detail=True, methods=["get", "post"], url_path="floor")
+    def floor_requests(self, request, pk=None):
+        """«Pause», «Bytte oppgave» and «Bytte plass». GET: the viewer's own, for the vakter running now. POST {shift,
+        kind: pause|swap|rotate, to_slot?, note?, mate?} asks; POST {shift, kind: pause, user_id} is a leader putting one of their
+        people on pause."""
+        event = self.get_object()
+        if request.method == "GET":
+            return Response(floor.mine(event, request.user))
+        shift = get_object_or_404(Shift, pk=_as_id(request.data.get("shift")), event=event)
+        try:
+            if request.data.get("user_id") not in (None, ""):
+                if request.data.get("kind") != FloorRequest.KIND_PAUSE:
+                    raise floor.FloorError("En leder kan bare sette pause her.")
+                made = floor.set_pause(event, request.user, shift, _as_id(request.data.get("user_id")))
+            else:
+                made = floor.ask(
+                    event, request.user, shift, request.data.get("kind"),
+                    to_slot_id=_as_id(request.data.get("to_slot")), note=str(request.data.get("note") or ""),
+                    mate_id=_as_id(request.data.get("mate")),
+                )
+        except floor.FloorError as err:
+            return Response({"detail": err.detail}, status=err.status)
+        return Response({"id": made.pk, "status": made.status}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"], url_path=r"floor/(?P<request_id>[0-9]+)/(?P<what>approve|later|deny|yes|no|seen|end)")
+    def floor_answer(self, request, pk=None, request_id=None, what=None):
+        """Answer a request (the leader: approve, later, deny; the one asked to change spot: yes, no, seen), or end
+        it: see api/floor.py for who may do which."""
+        event = self.get_object()
+        asked = get_object_or_404(FloorRequest, pk=request_id, event=event)
+        try:
+            if what == "end":
+                done = floor.end(asked, request.user)
+            elif what in ("yes", "no"):
+                done = floor.mate_answer(asked, request.user, what == "yes")
+            elif what == "seen":
+                done = floor.seen(asked, request.user)
+            else:
+                done = floor.answer(asked, request.user, what)
+        except floor.FloorError as err:
+            return Response({"detail": err.detail}, status=err.status)
+        return Response({"id": done.pk, "status": done.status})
 
     @action(detail=True, methods=["get", "post"], url_path="incidents")
     def report_incident(self, request, pk=None):

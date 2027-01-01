@@ -96,7 +96,7 @@ app/                        Expo Router screens (file-based routing)
   set-password.tsx            In-app equivalent of the website's set-password page
   complete-profile.tsx        Asked once after a first social sign-in
   (tabs)/                     Signed-in screens; wraps them in EventProvider
-    events/index.tsx            «I dag»: one's own vakter and oppgaver, check-in
+    events/index.tsx            «I dag»: one's own vakter and oppgaver, check-in, pause and bytte
     vakter.tsx                  «Vakter»: sign up, choices in priority, asking to be taken off
     team.tsx                    «Team»: a leader's own people (tab only for oppgave leaders)
     drift.tsx                   «Drift»: bemanning nå, «Hent hjelp», hendelser, check-in code, pool
@@ -275,6 +275,15 @@ the admin dashboard.
   clash gets the same number of letters («Johan And», «Johan Ans»); a last name that starts another stays whole and
   the longer gets one more letter; identical names are numbered. The planning board carries it as `short_name`
   on each person. Anything new that prints or labels people should use it rather than shortening names itself.
+
+- **Pause and bytte during a vakt (`api/floor.py`, `FloorRequest`).** A volunteer who is there asks from the «Nå»
+  card (`components/NowControls.tsx`): a pause, another oppgave with room, or another spot in the same oppgave. The
+  oppgave's leader or door staff answer in Drift; a leader may also set a pause without being asked. **Someone on
+  pause does not count as «på plass»** (`api/live.py`), and «Hent hjelp» won't move them. The spots are the posts
+  saved on the house map for the oppgave (typed words when there are none). The system records no one's spot, so the
+  volunteer names who they are changing with, **that person says yes first, then the leader**, and nothing moves in
+  the data. Only the people involved and those who may answer see a request. Push needs a development or store
+  build, so in Expo Go the screens refresh every 15 seconds instead.
 
 - **MatServ (`api/matserv.py`, `Kitchen`, `Dish`, `ServingStation`, `StationDish`, `FoodOrder`, `MatScreen`).** Refills of
   food while it is served: a serving station taps a dish, the kitchen that makes it says it is ready in the cabinet,

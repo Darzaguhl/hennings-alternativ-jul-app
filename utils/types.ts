@@ -154,6 +154,8 @@ export interface LivePerson {
   name: string;
   arrived: boolean;
   on_station: boolean;
+  /** Set while they are on pause: the request to end when they are back. */
+  pause_id: number | null;
 }
 
 export interface LiveStation {
@@ -172,6 +174,8 @@ export interface LiveStation {
   planned: number;
   arrived: number;
   on_station: number;
+  /** How many are on pause, and so not counted as «på plass». */
+  resting: number;
   /** Only for staff, and for a leader's own oppgaver. */
   people?: LivePerson[];
 }
@@ -193,10 +197,55 @@ export interface HelpAsk {
   };
 }
 
+/** «Pause», «Bytte oppgave» or «Bytte plass», waiting for an answer from the viewer. */
+export interface FloorAsk {
+  id: number;
+  kind: "pause" | "swap" | "rotate";
+  /** «mate»: waiting for the one they want to change spot with. */
+  status: "mate" | "waiting" | "later";
+  /** That person's name, for a change of spot. */
+  mate: string;
+  name: string;
+  slot: number;
+  to_slot: number | null;
+  note: string;
+  /** They are in their oppgave's «på plass» now. */
+  counted: boolean;
+}
+
+/** The viewer's own oppgave on a vakt running now, and where their request stands. */
+export interface FloorVakt {
+  shift: number;
+  slot: number;
+  skill_name: string;
+  leaders: string[];
+  moved: boolean;
+  targets: { slot: number; name: string }[];
+  /** The posts on the house map for this oppgave. */
+  spots: string[];
+  /** The others on the oppgave who are there. */
+  teammates: { id: number; name: string }[];
+  /** Someone asking to change spot with the viewer. */
+  with_me: { id: number; status: "mate" | "waiting" | "later" | "approved"; name: string; spot: string } | null;
+  request: {
+    id: number;
+    kind: "pause" | "swap" | "rotate";
+    status: "mate" | "waiting" | "later" | "approved" | "denied";
+    by_leader: boolean;
+    mate_name: string;
+    mate_said_no: boolean;
+    /** The reason for a swap, or the spot they would rather stand on. */
+    note: string;
+    to_name: string;
+    back_by: string | null;
+  } | null;
+}
+
 export interface LiveVakt {
   shift: { id: number; title: string; date: string; start_time: string; end_time: string };
   standing: { level: "ok" | "short" | "critical"; short: number; short_critical: number };
   help: HelpAsk[];
+  requests: FloorAsk[];
   /** The viewer runs the door: may send anyone who is there. */
   staff: boolean;
   unplaced_arrived: { id: number; name: string }[];
