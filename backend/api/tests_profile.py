@@ -60,11 +60,9 @@ class ProfileTests(ProfileBase):
         self.assertEqual({v["status"] for d in now["days"] for v in d["vakter"]}, {None})
         self.assertEqual([r["note"] for r in now["ratings"]], ["Fra lederen"])
 
-    def test_check_in_staff_see_signups_but_no_judgements(self):
+    def test_a_koordinator_sees_what_an_admin_sees(self):
         data = self.profile(self.door).data
-        self.assertEqual(len(data["events"]), 2)
-        self.assertEqual(data["events"][0]["ratings"], [])
-        self.assertEqual({v["status"] for d in data["events"][0]["days"] for v in d["vakter"]}, {None})
+        self.assertEqual(data, self.profile(self.admin).data)
 
     def test_you_see_your_own_attendance_but_no_judgement_of_you(self):
         data = self.profile(self.mate).data

@@ -104,7 +104,7 @@ def clean(kind, data):
 
 
 def _leads(event, user):
-    return event.can_run(user) or event.is_checkin_staff(user) or OppgaveSlot.objects.filter(event=event, leaders=user).exists()
+    return event.is_checkin_staff(user) or OppgaveSlot.objects.filter(event=event, leaders=user).exists()
 
 
 def may_see(event, user):

@@ -403,9 +403,9 @@ class EventSerializer(serializers.ModelSerializer):
         if obj.is_admin(user):
             return Membership.ROLE_ADMIN
         if obj.can_run(user):
-            return "leder"
-        if obj.is_checkin_staff(user):
             return Membership.ROLE_CHECKIN_STAFF
+        if obj.is_checkin_staff(user):
+            return "leder"
         if obj.oppgave_slots.filter(leaders=user).exists():
             return "shift_leader"
         return "volunteer"

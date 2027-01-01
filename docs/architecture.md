@@ -65,11 +65,11 @@ Roles are **per event**, not per person. They are memberships:
 | Role | May |
 |---|---|
 | Eier (at most two) | everything; only an eier makes or removes eiere and admins |
-| Admin | run the event and change its setup |
-| Leder | run the event, but change no setup, publish nothing and see no donors, notes, addresses or birthdates |
-| Koordinator (check-in staff) | the door, planning and publishing |
+| Admin | all a koordinator may, and set the arrangement up and give roles |
+| Koordinator (`checkin_staff`) | run all the systems: signups, planning, publishing, check-in, the night, food, storage, booking and givers |
+| Leder | their own oppgave; on the night see all of them, check people in and report incidents |
 
-A leder, admin or eier can be made oppgaveleder of an oppgave on a vakt. A role gives access only while
+A leder, koordinator, admin or eier can be made oppgaveleder of an oppgave on a vakt. A role gives access only while
 its arrangement is active, being prepared, or less than 90 days over; an eier's does not run out.
 Everyone else sees only themselves (`backend/api/privacy.py`). The link tokens are stored as
 hashes, expire, and can't be used as a login.

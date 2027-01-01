@@ -211,6 +211,8 @@ export interface FloorAsk {
   note: string;
   /** They are in their oppgave's «på plass» now. */
   counted: boolean;
+  /** The viewer may answer it: an oppgave they lead, or they run every oppgave. */
+  can_answer: boolean;
 }
 
 /** The viewer's own oppgave on a vakt running now, and where their request stands. */
@@ -246,8 +248,10 @@ export interface LiveVakt {
   standing: { level: "ok" | "short" | "critical"; short: number; short_critical: number };
   help: HelpAsk[];
   requests: FloorAsk[];
-  /** The viewer runs the door: may send anyone who is there. */
+  /** The viewer may act on every oppgave (eier, admin, koordinator); otherwise only on those they lead. */
   staff: boolean;
+  /** The viewer is shown everyone, also where they can't act (a leder). */
+  sees_all: boolean;
   unplaced_arrived: { id: number; name: string }[];
   stations: LiveStation[];
 }

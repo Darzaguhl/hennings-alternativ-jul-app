@@ -12,11 +12,14 @@ const PRIORITY = { critical: 0, important: 1, reducible: 2 };
 // A vakt that ends before it starts runs past midnight.
 const started = ({ date, start_time }: LiveVakt["shift"]) => Date.now() >= new Date(`${date}T${start_time}`).getTime();
 
-// Short ones first, and among them the oppgaver the vakt depends on most.
+// One's own first, then the short ones, and among them the oppgaver the vakt depends on most.
 const inOrder = (stations: LiveStation[]) =>
   [...stations].sort(
     (a, b) =>
-      Number(b.short > 0) - Number(a.short > 0) || PRIORITY[a.priority] - PRIORITY[b.priority] || a.rank - b.rank
+      Number(b.mine) - Number(a.mine) ||
+      Number(b.short > 0) - Number(a.short > 0) ||
+      PRIORITY[a.priority] - PRIORITY[b.priority] ||
+      a.rank - b.rank
   );
 
 const standing = (vakt: LiveVakt) => {
@@ -130,10 +133,11 @@ function Vakt({
 
   // Before the vakt starts nobody is there yet, so nothing counts as short.
   const stations = now ? inOrder(vakt.stations) : vakt.stations;
-  // The short ones and one's own are shown; without minimums there is nothing to pick them out by.
+  // Those who run the event or the door get every oppgave. An oppgave leader without such a role gets the short
+  // ones and their own; without minimums there is nothing to pick them out by.
   const picked = stations.filter((s) => (now && (s.short > 0 || s.asking)) || s.mine);
   const noMinimums = vakt.stations.every((s) => s.min === null);
-  const shown = showAll || (now && noMinimums) ? stations : picked;
+  const shown = vakt.sees_all || showAll || (now && noMinimums) ? stations : picked;
   const hidden = stations.length - shown.length;
   const level = standing(vakt);
 
@@ -148,6 +152,9 @@ function Vakt({
         {now ? "" : `${dayLabel(vakt.shift.date)} · `}
         {timeRange(vakt.shift.start_time, vakt.shift.end_time)}
       </Text>
+      {vakt.sees_all && !vakt.staff ? (
+        <Text style={text.muted}>Du ser alle oppgavene, og kan endre dem du leder.</Text>
+      ) : null}
       {error ? <Text style={text.error}>{error}</Text> : null}
 
       {(vakt.requests ?? []).map((ask) => (
@@ -172,7 +179,7 @@ function Vakt({
         />
       ))}
 
-      {(hidden > 0 || showAll) && (
+      {(hidden > 0 || (showAll && !vakt.sees_all)) && (
         <TouchableOpacity accessibilityRole="button" onPress={() => setShowAll((v) => !v)} style={styles.more}>
           <Text style={styles.link}>{showAll ? "Vis færre" : `Vis alle oppgaver (${stations.length})`}</Text>
         </TouchableOpacity>
@@ -349,21 +356,22 @@ function Request({
         </Text>
       ) : null}
       {ask.status === "later" && <Text style={text.muted}>Du har svart «vent litt».</Text>}
-      {ask.status !== "mate" && (
+      {!ask.can_answer && <Text style={text.muted}>Oppgavelederen svarer på denne.</Text>}
+      {ask.can_answer && ask.status !== "mate" && (
         <Button label={ask.kind === "swap" ? "Flytt" : "Ja"} busy={busy} onPress={() => onAnswer(ask, "approve")} />
       )}
-      {ask.kind !== "swap" && ask.status === "waiting" && (
+      {ask.can_answer && ask.kind !== "swap" && ask.status === "waiting" && (
         <Button label="Vent litt" variant="secondary" disabled={busy} onPress={() => onAnswer(ask, "later")} />
       )}
-      {ask.kind !== "pause" && (
+      {ask.can_answer && ask.kind !== "pause" && (
         <Button label="Nei, bli" variant="secondary" disabled={busy} onPress={() => onAnswer(ask, "deny")} />
       )}
     </View>
   );
 }
 
-// One open request: who could be spared, and a way to send them. A leader sees and sends their own people; staff
-// see everyone who is there, and those still waiting.
+// One open request: who could be spared, and a way to send them. Eier, admin and koordinator send anyone who is
+// there, and those still waiting; others send the people on the oppgaver they lead.
 function Help({
   ask,
   vakt,
@@ -383,11 +391,14 @@ function Help({
 
   const groups = [
     { key: "venter", title: "Møtt, uten oppgave", people: vakt.staff ? vakt.unplaced_arrived : [] },
-    ...ask.suggestions.stations.map((s) => ({
-      key: `${s.id}`,
-      title: s.below_minimum ? `${s.name} · tar fra minimum` : s.name,
-      people: (vakt.stations.find((x) => x.id === s.id)?.people ?? []).filter((p) => p.on_station),
-    })),
+    ...ask.suggestions.stations.map((s) => {
+      const from = vakt.stations.find((x) => x.id === s.id);
+      return {
+        key: `${s.id}`,
+        title: s.below_minimum ? `${s.name} · tar fra minimum` : s.name,
+        people: vakt.staff || from?.mine ? (from?.people ?? []).filter((p) => p.on_station) : [],
+      };
+    }),
   ].filter((g) => g.people.length > 0);
 
   const from = [

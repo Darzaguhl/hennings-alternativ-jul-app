@@ -15,7 +15,7 @@ from .models import Event, OppgaveSlot, WorkPackage
 
 
 def staff(user, event) -> bool:
-    return event.is_checkin_staff(user)
+    return event.can_run(user)
 
 
 def slots_for(package):

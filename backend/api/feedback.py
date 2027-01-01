@@ -58,7 +58,7 @@ def visible_to(event, user):
     """The feedback this person may read: the people running the planning see all of it, an oppgave leader
     only what is about an oppgave they lead."""
     queryset = PlacementFeedback.objects.filter(event=event).select_related("user", "shift", "oppgave_slot__skill")
-    if event.is_checkin_staff(user):
+    if event.can_run(user):
         return queryset
     return queryset.filter(oppgave_slot__leaders=user)
 

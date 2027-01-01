@@ -59,12 +59,12 @@ class LeaderGridTests(PlanningBase):
     def test_the_warning_limit_comes_with_it_and_defaults_to_three(self):
         self.assertEqual(self.get(self.admin).data["warn_in_a_row"], 3)
 
-    def test_only_an_admin_can_edit_but_a_leader_and_the_door_can_look(self):
+    def test_those_who_run_the_event_edit_and_a_leader_can_look(self):
         self.assertTrue(self.get(self.admin).data["can_edit"])
-        for who in (self.leader, self.door):
-            response = self.get(who)
-            self.assertEqual(response.status_code, 200)
-            self.assertFalse(response.data["can_edit"])
+        self.assertTrue(self.get(self.door).data["can_edit"])
+        response = self.get(self.leader)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["can_edit"])
 
     def test_no_contact_details_and_nothing_for_outsiders(self):
         self.assertNotIn("@example.com", str(self.get(self.leader).data))

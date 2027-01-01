@@ -126,7 +126,7 @@ export default function PoolSection({ eventId, leaderOnly }: { eventId: number; 
               {entry.wishes?.length ? <Text style={text.muted}>Ønsker: {entry.wishes.join(", ")}</Text> : null}
               {slots.length === 0 ? (
                 <Text style={text.muted}>
-                  {leaderOnly ? "Ingen av dine oppgaver passer." : "Ikke påmeldt noe i dag. Tildel i admin-dashboardet."}
+                  {leaderOnly ? "Oppgavelederen, admin eller koordinator må plassere." : "Ikke påmeldt noe i dag. Tildel i admin-dashboardet."}
                 </Text>
               ) : (
                 slots.map((slot) => {
