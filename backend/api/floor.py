@@ -1,6 +1,6 @@
 """«Pause», «Bytte oppgave» and «Bytte plass i oppgaven» while a vakt is running.
 
-A volunteer who is there asks; the leader of the oppgave they are on (or anyone who runs the door) answers.
+A volunteer who is there asks; the leader of the oppgave they are on (or an eier, admin or koordinator) answers.
 A leader may also put one of their people on pause without being asked.
 
 Changing spot is within one oppgave. The spots are the posts saved on the house map for it (typed words when there
@@ -64,7 +64,7 @@ def _there(shift, user_id):
 
 
 def may_answer(event, by, slot):
-    return event.is_checkin_staff(by) or slot.is_led_by(by)
+    return event.runs_oppgaver(by) or slot.is_led_by(by)
 
 
 def _full(slot):
@@ -251,7 +251,7 @@ def _locked(request):
 
 
 def answer(request, by, what):
-    """«approve», «later» (pause or spot) or «deny» (oppgave or spot), by a leader of the oppgave or by staff."""
+    """«approve», «later» (pause or spot) or «deny» (oppgave or spot), by someone who may_answer."""
     with transaction.atomic():
         request = _locked(request)
         placement = _placement(request.shift, request.user_id)

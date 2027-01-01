@@ -193,7 +193,10 @@ the admin dashboard.
   give every new per-address limit that mixin). The rest of the API relies on `IsAuthenticated` and isn't
   separately throttled. A new public endpoint should probably get its own scope.
 - **Roles:** `Event.is_admin` (eier, admin) guards the setup; `can_run` adds leder, for running the event;
-  `is_checkin_staff` adds koordinator; `can_publish` is admin or koordinator. A new endpoint needs one of
+  `runs_oppgaver` (eier, admin, koordinator) is who may change any oppgave on the night. A leder sees every
+  oppgave in Drift and Live and changes only those they lead; on the planning board they place anyone until
+  check-in opens, then only their own.
+  `is_checkin_staff` adds koordinator to `can_run`; `can_publish` is admin or koordinator. A new endpoint needs one of
   these on purpose. Checks that aren't about one event use `Membership.objects.current()`, never
   `Membership.objects`, so a role runs out with its arrangement.
 - **Requests run side by side** (`gunicorn.conf.py`: one process, eight
@@ -278,7 +281,7 @@ the admin dashboard.
 
 - **Pause and bytte during a vakt (`api/floor.py`, `FloorRequest`).** A volunteer who is there asks from the «Nå»
   card (`components/NowControls.tsx`): a pause, another oppgave with room, or another spot in the same oppgave. The
-  oppgave's leader or door staff answer in Drift; a leader may also set a pause without being asked. **Someone on
+  oppgave's leader, or an eier, admin or koordinator, answers in Drift; a leader may also set a pause without being asked. **Someone on
   pause does not count as «på plass»** (`api/live.py`), and «Hent hjelp» won't move them. The spots are the posts
   saved on the house map for the oppgave (typed words when there are none). The system records no one's spot, so the
   volunteer names who they are changing with, **that person says yes first, then the leader**, and nothing moves in

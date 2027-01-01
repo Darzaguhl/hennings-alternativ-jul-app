@@ -19,7 +19,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 
 from . import decisions
 from .checkin import choose_vakt, is_closed, running_or_today, window
-from .live import current_shift, live, running_now
+from .live import current_shift, live, running_now, underway
 from .leader_grid import leader_grid
 from . import door_screen, plan_link, publishing
 from . import notices
@@ -1870,7 +1870,7 @@ class EventViewSet(viewsets.ModelViewSet):
         )
         if slot.skill.is_flexible:
             return Response({"detail": "Velg en bestemt oppgave."}, status=status.HTTP_400_BAD_REQUEST)
-        if not (event.is_checkin_staff(request.user) or slot.is_led_by(request.user)):
+        if not (event.runs_oppgaver(request.user) or slot.is_led_by(request.user)):
             return Response({"detail": "Du kan bare hente hjelp til oppgaver du leder."}, status=status.HTTP_403_FORBIDDEN)
         try:
             needed = int(request.data.get("needed"))
@@ -1898,7 +1898,7 @@ class EventViewSet(viewsets.ModelViewSet):
         those waiting with no oppgave."""
         event = self.get_object()
         ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
-        runs_the_door = event.is_checkin_staff(request.user)
+        runs_the_door = event.runs_oppgaver(request.user)
         if not (runs_the_door or ask.shift.is_led_by(request.user)):
             return Response({"detail": "Only staff or an oppgave leader can answer."}, status=status.HTTP_403_FORBIDDEN)
         user_id = request.data.get("user_id")
@@ -1916,7 +1916,7 @@ class EventViewSet(viewsets.ModelViewSet):
         whoever asked, or staff."""
         event = self.get_object()
         ask = get_object_or_404(HelpRequest, pk=request_id, event=event)
-        if not (event.is_checkin_staff(request.user) or ask.oppgave_slot.is_led_by(request.user)
+        if not (event.runs_oppgaver(request.user) or ask.oppgave_slot.is_led_by(request.user)
                 or ask.requested_by_id == request.user.pk):
             return Response({"detail": "Du kan ikke lukke denne."}, status=status.HTTP_403_FORBIDDEN)
         if ask.closed_at is None:
@@ -2371,7 +2371,7 @@ class EventViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="assign")
     @transaction.atomic
     def assign(self, request, pk=None):
-        """Check-in staff (admins included) or the target oppgave's leader confirms a specific
+        """Eier, admin, koordinator or the target oppgave's leader confirms a specific
         oppgave slot for a checked-in, unassigned volunteer — the final
         step out of the pool."""
 
@@ -2386,9 +2386,9 @@ class EventViewSet(viewsets.ModelViewSet):
         oppgave_slot = get_object_or_404(OppgaveSlot, pk=oppgave_slot_id, event=event)
         shift = oppgave_slot.shift
 
-        if not (event.is_checkin_staff(request.user) or oppgave_slot.is_led_by(request.user)):
+        if not (event.runs_oppgaver(request.user) or oppgave_slot.is_led_by(request.user)):
             return Response(
-                {"detail": "Only check-in staff or this oppgave's leader can assign it."},
+                {"detail": "Bare eier, admin, koordinator eller lederen for oppgaven kan plassere."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -2682,18 +2682,21 @@ class ShiftViewSet(viewsets.ModelViewSet):
             instance.delete()
 
     def _planner(self, shift):
-        """(may open the board, may place anyone)."""
-        runs_the_door = shift.event.is_checkin_staff(self.request.user)
-        return runs_the_door or shift.is_led_by(self.request.user), runs_the_door
+        """(may open the board, sees everyone on it, may place anyone). Beforehand whoever runs the event plans it;
+        while it is underway a leder, like any oppgave leader, moves only their own."""
+        user = self.request.user
+        sees_all = shift.event.is_checkin_staff(user)
+        places_all = shift.event.runs_oppgaver(user) or (sees_all and not underway(shift))
+        return sees_all or shift.is_led_by(user), sees_all, places_all
 
     @action(detail=True, methods=["get"], url_path="board")
     def board(self, request, pk=None):
         """Who has signed up for this vakt and where each one is placed."""
         shift = self.get_object()
-        allowed, runs_the_door = self._planner(shift)
+        allowed, sees_all, places_all = self._planner(shift)
         if not allowed:
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
-        return Response(board(shift, request.user, runs_the_door=runs_the_door))
+        return Response(board(shift, request.user, runs_the_door=sees_all, places_all=places_all))
 
     @staticmethod
     def _on_vakt(shift):
@@ -2735,9 +2738,9 @@ class ShiftViewSet(viewsets.ModelViewSet):
         if not isinstance(user_ids, list) or not user_ids or not all(isinstance(i, int) for i in user_ids):
             return Response({"detail": "user_ids må være en liste."}, status=status.HTTP_400_BAD_REQUEST)
         rows = Assignment.objects.filter(shift=shift, user_id__in=user_ids)
-        if not event.is_checkin_staff(request.user):
+        if not event.runs_oppgaver(request.user):
             if not shift.is_led_by(request.user):
-                return Response({"detail": "Bare staff eller en oppgaveleder kan merke andre."}, status=403)
+                return Response({"detail": "Bare eier, admin, koordinator eller oppgavelederen kan merke andre."}, status=403)
             rows = rows.filter(oppgave_slot__leaders=request.user)
         if rows.count() != len(set(user_ids)):
             return Response(
@@ -2749,8 +2752,8 @@ class ShiftViewSet(viewsets.ModelViewSet):
     def suggest(self, request, pk=None):
         """A proposed placement of everyone still unplaced. Saves nothing."""
         shift = self.get_object()
-        if not shift.event.is_checkin_staff(request.user):
-            return Response({"detail": "Only admins and check-in staff can ask for a suggestion."}, status=403)
+        if not self._planner(shift)[2]:
+            return Response({"detail": "Du kan ikke plassere alle på denne vakten."}, status=403)
         return Response(suggest(shift))
 
     @action(detail=True, methods=["post"], url_path="apply-suggestion")
@@ -2759,8 +2762,8 @@ class ShiftViewSet(viewsets.ModelViewSet):
         people still unplaced, and only where there is room: if the board has
         changed since the suggestion was made, nothing is placed."""
         shift = self.get_object()
-        if not shift.event.is_checkin_staff(request.user):
-            return Response({"detail": "Only admins and check-in staff can place people."}, status=403)
+        if not self._planner(shift)[2]:
+            return Response({"detail": "Du kan ikke plassere alle på denne vakten."}, status=403)
         rows = request.data.get("placements")
         valid = isinstance(rows, list) and rows and all(
             isinstance(r, dict) and isinstance(r.get("user_id"), int) and isinstance(r.get("slot"), int) for r in rows
@@ -2804,11 +2807,12 @@ class ShiftViewSet(viewsets.ModelViewSet):
         """POST {user_ids: [...], slot: id | null}: put people on an oppgave of
         this vakt, or take them off. All of them or none.
 
-        Admins and check-in staff may move anyone. An oppgave leader may take
-        unplaced people into their own oppgave and release their own."""
+        Eier, admin and koordinator may move anyone, and a leder may until the vakt
+        is underway. Otherwise one takes unplaced people into an oppgave one leads
+        and releases one's own."""
 
         shift = self.get_object()
-        allowed, runs_the_door = self._planner(shift)
+        allowed, _, places_all = self._planner(shift)
         if not allowed:
             return Response({"detail": "Only staff or an oppgave leader can plan."}, status=status.HTTP_403_FORBIDDEN)
 
@@ -2836,12 +2840,13 @@ class ShiftViewSet(viewsets.ModelViewSet):
                 a.user_id: a
                 for a in Assignment.objects.filter(shift=shift, user_id__in=user_ids).select_related("oppgave_slot")
             }
-            if not runs_the_door:
+            if not places_all:
                 if slot and not slot.is_led_by(request.user):
                     return Response({"detail": "Du kan bare plassere på dine egne oppgaver."}, status=403)
                 if any(not a.oppgave_slot.is_led_by(request.user) for a in current.values()):
                     return Response(
-                        {"detail": "Noen er plassert på en oppgave du ikke leder. Be en admin flytte dem."}, status=403
+                        {"detail": "Noen er plassert på en oppgave du ikke leder. Be en admin eller koordinator flytte dem."},
+                        status=403,
                     )
 
             if slot is None:

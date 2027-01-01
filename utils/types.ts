@@ -125,6 +125,8 @@ export interface AppEvent {
   date?: string;
   is_active?: boolean;
   viewer_role?: string | null;
+  // May act on every oppgave on the night (eier, admin, koordinator), not only those they lead.
+  viewer_runs_oppgaver?: boolean;
 }
 
 // «Hendelser»: what the leaders tell each other during a vakt. The same list as on Live in the dashboard.
@@ -211,6 +213,8 @@ export interface FloorAsk {
   note: string;
   /** They are in their oppgave's «på plass» now. */
   counted: boolean;
+  /** The viewer may answer it: an oppgave they lead, or they run every oppgave. */
+  can_answer: boolean;
 }
 
 /** The viewer's own oppgave on a vakt running now, and where their request stands. */
@@ -246,8 +250,10 @@ export interface LiveVakt {
   standing: { level: "ok" | "short" | "critical"; short: number; short_critical: number };
   help: HelpAsk[];
   requests: FloorAsk[];
-  /** The viewer runs the door: may send anyone who is there. */
+  /** The viewer may act on every oppgave (eier, admin, koordinator); otherwise only on those they lead. */
   staff: boolean;
+  /** The viewer is shown everyone, also where they can't act (a leder). */
+  sees_all: boolean;
   unplaced_arrived: { id: number; name: string }[];
   stations: LiveStation[];
 }

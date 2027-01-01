@@ -10,7 +10,7 @@ import { useLive } from "../../utils/useLive";
 
 // For what happens on the night. Setting up arrangement, vakter and oppgaver is done in the admin dashboard.
 export default function DriftScreen() {
-  const { event, isStaff, isLeader, seesHendelser, reload } = useEvent();
+  const { event, isStaff, runsOppgaver, isLeader, seesHendelser, reload } = useEvent();
   const live = useLive(seesHendelser ? event?.id : undefined);
   // Someone sent to another oppgave is no longer waiting, so the pool is read again.
   const [moves, setMoves] = useState(0);
@@ -33,7 +33,7 @@ export default function DriftScreen() {
       )}
       {event && seesHendelser && <HendelserSection eventId={event.id} data={live.data} reload={live.reload} />}
       {event && isStaff && <CheckinSection mode="staff" eventId={event.id} />}
-      {event && (isStaff || isLeader) && <PoolSection key={moves} eventId={event.id} leaderOnly={!isStaff} />}
+      {event && (isStaff || isLeader) && <PoolSection key={moves} eventId={event.id} leaderOnly={!runsOppgaver} />}
     </Screen>
   );
 }

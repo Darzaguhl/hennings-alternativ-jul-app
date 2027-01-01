@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from django.utils import timezone
 
+from . import checkin
 from .decisions import approved_only
 from .inarow import around
 from .help import suggestions
@@ -48,12 +49,20 @@ def running_now(shifts, now=None):
     return [coming] if coming else []
 
 
+def underway(shift, now=None):
+    """From when check-in opens until the vakt ends: people are arriving or at work."""
+    return checkin.window(shift)[0] <= (now or timezone.now()) <= window(shift)[1]
+
+
 def live(shift, viewer, *, runs_the_door):
-    """Every oppgave of the vakt as a station. Admins and check-in staff see the
-    people at all of them; a leader sees the people at their own, and only
-    numbers for the rest."""
+    """Every oppgave of the vakt as a station. Those who run the event or the door
+    see the people at all of them; an oppgave leader without such a role sees the
+    people at their own, and only numbers for the rest. Seeing is not acting: see
+    Event.runs_oppgaver."""
     slots = [s for s in shift.oppgave_slots.select_related("skill").prefetch_related("leaders") if not s.skill.is_flexible]
     led = {s.pk for s in slots if any(u.pk == viewer.pk for u in s.leaders.all())}
+
+    acts = shift.event.runs_oppgaver(viewer)
 
     explicit = shift.event.station_checkin
     arrived_ids = set(EventCheckIn.objects.filter(shift=shift).values_list("user_id", flat=True))
@@ -140,6 +149,7 @@ def live(shift, viewer, *, runs_the_door):
             "mate": label(r.mate) if r.mate_id else "",
             # Whether they are in their oppgave's «på plass» now, so the answer's effect can be shown.
             "counted": at_station(current[r.user_id]),
+            "can_answer": acts or current[r.user_id].oppgave_slot_id in led,
         }
         for r in open_floor
         if r.status in (FloorRequest.STATUS_MATE, FloorRequest.STATUS_WAITING, FloorRequest.STATUS_LATER)
@@ -190,8 +200,9 @@ def live(shift, viewer, *, runs_the_door):
         "on_station": sum(s["on_station"] for s in stations),
         "help": asks,
         "requests": requests,
-        # Staff may send anyone who is there; a leader only their own people.
-        "staff": runs_the_door,
+        # Whether the viewer may act on every oppgave; otherwise only on their own («mine»).
+        "staff": acts,
+        "sees_all": runs_the_door,
         "unplaced_arrived": sorted(({"id": u.pk, "name": label(u)} for u in waiting), key=lambda p: p["name"].lower()),
         "stations": stations,
     }

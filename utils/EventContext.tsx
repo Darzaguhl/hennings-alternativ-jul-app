@@ -10,6 +10,7 @@ interface EventState {
   error: string | null;
   /** Runs check-in (admins included). */
   isStaff: boolean;
+  runsOppgaver: boolean;
   /** Leads at least one oppgave. */
   isLeader: boolean;
   /** Reports and reads hendelser: check-in staff, ledere and oppgave leaders. */
@@ -62,6 +63,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     const isAdmin = isOwner || event?.viewer_role === "admin";
     // A leder runs the night like an admin; the server says the same (Event.is_checkin_staff).
     const isStaff = isAdmin || event?.viewer_role === "checkin_staff" || event?.viewer_role === "leder";
+    const runsOppgaver = event?.viewer_runs_oppgaver ?? false;
     const isLeader = shifts.some((s) => s.is_led_by_viewer);
     return {
       event,
@@ -69,6 +71,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
       loading,
       error,
       isStaff,
+      runsOppgaver,
       isLeader,
       seesHendelser: isStaff || isLeader,
       reload,

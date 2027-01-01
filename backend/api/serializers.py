@@ -325,6 +325,8 @@ def _https_only(value):
 class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     viewer_role = serializers.SerializerMethodField()
+    # Whether the viewer may act on every oppgave on the night, not only those they lead.
+    viewer_runs_oppgaver = serializers.SerializerMethodField()
     signups_open = serializers.BooleanField(read_only=True)
     # Whether rewriting volunteer_info should be announced; leave out for yes. Untick for a typo.
     notify_volunteers = serializers.BooleanField(write_only=True, required=False)
@@ -359,6 +361,7 @@ class EventSerializer(serializers.ModelSerializer):
             "x1_core_last",
             "created_by",
             "viewer_role",
+            "viewer_runs_oppgaver",
         ]
         # is_active is read-only here on purpose -- it's exclusive (only one
         # event active at a time), so it only changes via the dedicated
@@ -392,6 +395,10 @@ class EventSerializer(serializers.ModelSerializer):
         if first > last:
             raise serializers.ValidationError({"x1_core_last": "The core range must end at or after it starts."})
         return attrs
+
+    def get_viewer_runs_oppgaver(self, obj):
+        user = getattr(self.context.get("request"), "user", None)
+        return bool(user) and obj.runs_oppgaver(user)
 
     def get_viewer_role(self, obj):
         request = self.context.get("request")

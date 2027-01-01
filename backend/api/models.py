@@ -344,6 +344,14 @@ class Event(models.Model):
         roles = (*Membership.LEADING_ROLES, Membership.ROLE_CHECKIN_STAFF)
         return self.memberships.filter(user=user, role__in=roles).exists()
 
+    def runs_oppgaver(self, user) -> bool:
+        """Who may act on every oppgave on the night: eier, admin and koordinator. A leder sees them all and
+        acts only on the ones they lead."""
+        if not user.is_authenticated:
+            return False
+        roles = (Membership.ROLE_OWNER, Membership.ROLE_ADMIN, Membership.ROLE_CHECKIN_STAFF)
+        return self.memberships.filter(user=user, role__in=roles).exists()
+
     def can_publish(self, user) -> bool:
         """Publishing writes to everyone: admins and koordinators, not ledere."""
         if self.is_admin(user):
