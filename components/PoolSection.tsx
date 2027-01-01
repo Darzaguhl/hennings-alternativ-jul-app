@@ -1,7 +1,7 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { theme } from "../constants/theme";
 import { clock, displayName, errorMessage } from "../utils/format";
 import type { OppgaveSlot, UserSummary } from "../utils/types";

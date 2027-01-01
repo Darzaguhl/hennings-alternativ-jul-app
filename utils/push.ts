@@ -1,5 +1,5 @@
 // Push notifications: ask permission, get this phone's Expo push token, and tell the
-// backend (app/AuthContext.tsx does that after login). Everything here is optional:
+// backend (utils/AuthContext.tsx does that after login). Everything here is optional:
 // on the web, in a simulator, with permission refused, or before the app has an Expo
 // project id (run `eas init`), it quietly returns null and the app works as before.
 import Constants from "expo-constants";

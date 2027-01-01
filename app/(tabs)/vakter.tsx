@@ -7,7 +7,7 @@ import { colors, fonts, theme } from "../../constants/theme";
 import { useEvent } from "../../utils/EventContext";
 import { dayLabel, errorMessage, timeRange, todayIso } from "../../utils/format";
 import type { OppgaveSlot, Schedule, Shift } from "../../utils/types";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 export default function VakterScreen() {
   const { apiFetch } = useAuth();

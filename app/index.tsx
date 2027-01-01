@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
 import { colors, fonts } from "../constants/theme";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "../utils/AuthContext";
 
 export default function SplashScreen() {
   const router = useRouter();

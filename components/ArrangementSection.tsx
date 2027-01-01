@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import DateTimePicker, { DateTimePickerAndroid, DateTimePickerEvent } from "@react-native-community/datetimepicker";
-import { useAuth } from "../app/AuthContext";
+import { useAuth } from "../utils/AuthContext";
 import { theme } from "../constants/theme";
 import { useEvent } from "../utils/EventContext";
 import { clock, dayLabel } from "../utils/format";

@@ -5,7 +5,7 @@ import { Badge, Card, Screen, text } from "../../components/ui/kit";
 import { colors, theme } from "../../constants/theme";
 import { dayLabel } from "../../utils/format";
 import type { History } from "../../utils/types";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 // «Julene dine»: the vakter one has turned up to, and what that has earned. Only one's own, with no ranking.
 export default function HistoryScreen() {

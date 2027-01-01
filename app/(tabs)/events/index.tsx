@@ -11,7 +11,7 @@ import { theme } from "../../../constants/theme";
 import { useEvent } from "../../../utils/EventContext";
 import { dayLabel, errorMessage, timeRange, todayIso } from "../../../utils/format";
 import type { History, Schedule, ScheduleEntry } from "../../../utils/types";
-import { useAuth } from "../../AuthContext";
+import { useAuth } from "../../../utils/AuthContext";
 
 // The viewer's signups, one group per vakt, in time order.
 const byShift = (entries: ScheduleEntry[]) => {

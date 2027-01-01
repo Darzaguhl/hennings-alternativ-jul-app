@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, Alert, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { colors, fonts, theme } from "../constants/theme";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "../utils/AuthContext";
 
 export default function LoginScreen() {
   const { login } = useAuth();

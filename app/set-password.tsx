@@ -26,7 +26,7 @@ import {
   View,
 } from "react-native";
 import { colors, fonts, theme } from "../constants/theme";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "../utils/AuthContext";
 
 export default function SetPasswordScreen() {
   const { token } = useLocalSearchParams<{ token?: string }>();

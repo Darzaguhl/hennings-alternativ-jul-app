@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
 import { EventProvider, useEvent } from "../../utils/EventContext";
 import { useAlertTap } from "../../utils/useAlertTap";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 

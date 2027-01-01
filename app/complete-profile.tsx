@@ -13,7 +13,7 @@ import {
   TouchableOpacity,
 } from "react-native";
 import { colors, fonts, theme } from "../constants/theme";
-import { useAuth } from "./AuthContext";
+import { useAuth } from "../utils/AuthContext";
 
 const BIRTHDATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 

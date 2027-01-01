@@ -3,7 +3,7 @@ import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, useFonts } from "
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect } from "react";
-import { AuthProvider } from "./AuthContext";
+import { AuthProvider } from "../utils/AuthContext";
 
 SplashScreen.preventAutoHideAsync();
 

@@ -15,7 +15,7 @@ import {
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, fonts, theme } from "../../constants/theme";
-import { useAuth } from "../AuthContext";
+import { useAuth } from "../../utils/AuthContext";
 
 interface InventoryCategoryOption {
   id: number;

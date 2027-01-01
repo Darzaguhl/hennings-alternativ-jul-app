@@ -1,8 +1,8 @@
-// app/AuthContext.tsx
+// utils/AuthContext.tsx
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
-import { registerForPush } from "../utils/push";
+import { registerForPush } from "./push";
 import React, {
   createContext,
   useCallback,
