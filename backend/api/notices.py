@@ -47,7 +47,7 @@ def _tell(event, users, lines, push_body, *, title="Endring i planen din", kind=
         for u in users
         if u.email
     ]
-    push.notify(users, title, push_body, {"type": "placement"})
+    push.notify(users, title, push_body, {"type": "placement"}, lines=lines)
     transaction.on_commit(lambda: threading.Thread(target=_send, args=(messages,), daemon=True).start())
     return len(users)
 
@@ -120,6 +120,6 @@ def event_checkin_changed(event, before):
         if u.email
     ]
     for user, each in lines.items():
-        push.notify([user], "Endring i planen din", each[0], {"type": "placement"})
+        push.notify([user], "Endring i planen din", each[0], {"type": "placement"}, lines=each)
     transaction.on_commit(lambda: threading.Thread(target=_send, args=(messages,), daemon=True).start())
     return len(lines)

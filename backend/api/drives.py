@@ -193,7 +193,7 @@ def _say(event, users, lines, push_body):
         for u in users
         if u.email
     ]
-    push.notify(users, "Kjøreliste", push_body, {"type": "drive"})
+    push.notify(users, "Kjøreliste", push_body, {"type": "drive"}, lines=lines)
     transaction.on_commit(lambda: threading.Thread(target=notices._send, args=(messages,), daemon=True).start())
     return len(users)
 

@@ -11,6 +11,8 @@
 - A profile picture follows the same rules. The one exception: those on an
   oppgave are shown their oppgaveleder's picture beside the name. And the night
   view (live.py) has it beside every name it shows, so a leder sees those too.
+- A person's «Beskjeder» (the messages sent to them) are theirs alone: no role
+  is shown another's.
 """
 
 from .models import Assignment, Membership, ShiftSignup

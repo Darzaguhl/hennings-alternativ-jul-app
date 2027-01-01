@@ -319,6 +319,12 @@ id (`expo.extra.eas.projectId` in `app.json`, from `eas init`) and a real build
 with push credentials; without them the app simply doesn't register, and nothing
 else changes. Messages name the oppgave and vakt, never contact details.
 
+**«Beskjeder»**: `push.notify` also keeps each message (`Message`), push on or off,
+and the volunteer reads their own at `/api/users/me/messages/` (the app's
+Beskjeder screen and «Min side»). So send anything a volunteer should be able to
+find again through it, with `lines` for the whole text when it is e-mailed too.
+Account e-mails (password, invitations) stay out: they hold secret links.
+
 ## Workflow
 
 This repo uses **feature branches + PRs into `main`** (unlike the public

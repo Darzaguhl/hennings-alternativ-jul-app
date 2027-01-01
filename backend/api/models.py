@@ -2265,3 +2265,19 @@ class MapItem(models.Model):
 
     class Meta:
         unique_together = ("event", "kind", "key")
+
+
+class Message(models.Model):
+    """One message to one person, as it was sent: what their «Beskjeder» lists (see push.notify). Theirs alone,
+    and gone with their account."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="messages")
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    # What it is about, as in the push: placement, drive, floor_answer, ...
+    kind = models.CharField(max_length=30, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.title} ({self.user_id})"

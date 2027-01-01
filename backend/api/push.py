@@ -1,8 +1,12 @@
-"""Push notifications to the volunteers' phones, through Expo's push service.
+"""Messages to the volunteers: kept in their «Beskjeder», and pushed to their phones through Expo's push
+service.
 
-Best effort: a failure to send never fails what caused it (someone was moved, a
-vakt changed). Nothing is sent unless PUSH_ENABLED=1 is set, so local runs and
-tests never reach out. Messages carry the oppgave and vakt, never contact details."""
+Every message to a volunteer goes through notify(), the ones also sent by e-mail too, so the list can't miss
+one. Account e-mails (set a password, invitations) don't: they hold secret links, which are never kept.
+
+Pushing is best effort: a failure to send never fails what caused it (someone was moved, a vakt changed).
+Nothing is pushed unless PUSH_ENABLED=1 is set, so local runs and tests never reach out. Messages carry the
+oppgave and vakt, never contact details."""
 
 import json
 import logging
@@ -13,7 +17,7 @@ import urllib.request
 from django.conf import settings
 from django.db import close_old_connections, transaction
 
-from .models import PushDevice
+from .models import Message, PushDevice
 from .rehearsal import is_invented
 
 log = logging.getLogger(__name__)
@@ -26,12 +30,23 @@ def valid_token(token) -> bool:
     return isinstance(token, str) and len(token) <= 200 and bool(TOKEN.match(token))
 
 
-def notify(users, title, body, data=None):
-    """Tell these people, on every phone they have registered, once the
-    surrounding transaction has been committed."""
+def notify(users, title, body, data=None, *, lines=None):
+    """Tell these people: keep it in their «Beskjeder», and push it to every phone they have registered once
+    the surrounding transaction has been committed. `lines` is the whole message where the push is only its
+    start, as when it is also e-mailed."""
+    # Never an øvelse's made-up people, nor an account that has been deleted.
+    people = {
+        u.pk: u for u in users
+        if not is_invented(getattr(u, "email", "")) and not getattr(u, "deleted_at", None)
+    }
+    people = list(people.values())
+    if not people:
+        return
+    text = "\n".join(lines) if lines else body
+    kind = (data or {}).get("type", "")
+    Message.objects.bulk_create([Message(user=u, title=title[:200], body=text, kind=kind) for u in people])
     if not settings.PUSH_ENABLED:
         return
-    people = [u for u in users if not is_invented(getattr(u, "email", ""))]  # never an øvelse's made-up people
     tokens = list(PushDevice.objects.filter(user__in=people).values_list("token", flat=True))
     if not tokens:
         return
