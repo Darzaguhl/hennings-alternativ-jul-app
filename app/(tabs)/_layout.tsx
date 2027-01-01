@@ -23,6 +23,8 @@ function TabBar() {
 
   return (
     <Tabs
+      // «Tilbake» goes to the screen one came from, not always to «I dag».
+      backBehavior="history"
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: theme.primary,

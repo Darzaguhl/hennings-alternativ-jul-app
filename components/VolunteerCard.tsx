@@ -58,7 +58,9 @@ export default function VolunteerCard({
                 {colourName(vakt!.color!)}
               </Text>
             </View>
-          ) : null}
+          ) : (
+            <View style={styles.noBand} />
+          )}
         </View>
         <Button label="Lukk" variant="secondary" onPress={onClose} />
       </SafeAreaView>
@@ -82,4 +84,5 @@ const styles = StyleSheet.create({
   band: { alignSelf: "stretch", alignItems: "center", paddingVertical: 18, marginTop: 18, borderTopWidth: 1, borderColor: theme.border },
   bandText: { fontSize: 18, fontFamily: fonts.bodySemiBold, color: colors.white },
   bandDark: { color: colors.ink900 },
+  noBand: { height: 18 },
 });
