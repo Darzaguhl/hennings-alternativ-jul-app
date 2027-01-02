@@ -329,6 +329,7 @@ def my_plan(request):
             "event": {"title": link.event.title, "volunteer_info": link.event.volunteer_info},
             "first_name": link.user.first_name,
             "placements": _with_work(link.event, publishing.told(link.event, link.user)),
+            "feedback": feedback_module.mine(link.event, link.user),
             "hotel": hotel_rooms.mine(link.user),
             "drives": drives.mine(link.event, link.user),
         }
@@ -1569,6 +1570,8 @@ class EventViewSet(viewsets.ModelViewSet):
                 # What they were told when the plan was published, for vakter still to come that they
                 # haven't checked in to. Not the live plan, which is a draft until it is published.
                 "planned": publishing.told(event, request.user, exclude_shifts=arrived_on),
+                # What they have written about their placements, and what has happened to it.
+                "feedback": feedback_module.mine(event, request.user),
             }
         )
 
@@ -2115,19 +2118,6 @@ class EventViewSet(viewsets.ModelViewSet):
         if new_status not in (PlacementFeedback.STATUS_NEW, PlacementFeedback.STATUS_HANDLED, PlacementFeedback.STATUS_DISMISSED):
             return Response({"detail": "Ugyldig status."}, status=status.HTTP_400_BAD_REQUEST)
         feedback_module.handle(item, request.user, new_status, request.data.get("note"))
-        return Response(feedback_module.as_dict(item))
-
-    @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/read")
-    def read_feedback(self, request, pk=None, feedback_id=None):
-        """POST {auto}: tell the volunteer it has been read, once. `auto` is the dashboard saying it has just shown
-        it, which only counts where the event asks for that and nobody has dealt with it. Whoever may read it
-        may do this."""
-        event = self.get_object()
-        if not _can_view_pool(event, request.user):
-            return Response({"detail": "Only staff or an oppgave leader can do this."}, status=status.HTTP_403_FORBIDDEN)
-        item = get_object_or_404(feedback_module.visible_to(event, request.user).distinct(), pk=feedback_id)
-        if not request.data.get("auto") or (event.feedback_auto_read and item.status == PlacementFeedback.STATUS_NEW):
-            feedback_module.mark_read(item, request.user)
         return Response(feedback_module.as_dict(item))
 
     @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/reply")

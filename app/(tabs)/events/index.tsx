@@ -5,7 +5,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Avatar from "../../../components/Avatar";
 import CheckinSection from "../../../components/CheckinSection";
 import NowControls from "../../../components/NowControls";
-import PlacementFeedback from "../../../components/PlacementFeedback";
+import PlacementFeedback, { SentFeedback } from "../../../components/PlacementFeedback";
 import VaktDetails from "../../../components/VaktDetails";
 import { Badge, Button, Card, EmptyState, Screen, text } from "../../../components/ui/kit";
 import { theme } from "../../../constants/theme";
@@ -179,6 +179,7 @@ export default function TodayScreen() {
                 mealNote={a.meal_note}
                 instructions={a.instructions}
               />
+              <SentFeedback items={(schedule.feedback ?? []).filter((f) => f.shift === a.shift)} />
               {stationError ? <Text style={text.error}>{stationError}</Text> : null}
               {now && event ? <NowControls eventId={event.id} vakt={now} onChanged={reloadFloor} /> : null}
             </Card>
@@ -213,7 +214,8 @@ export default function TodayScreen() {
                     mealNote={p.meal_note}
                     instructions={p.instructions}
                   />
-                  <PlacementFeedback eventId={event.id} shift={p.shift} />
+                  <SentFeedback items={(schedule.feedback ?? []).filter((f) => f.shift === p.shift)} />
+                  <PlacementFeedback eventId={event.id} shift={p.shift} onSent={load} />
                 </View>
               ))}
             </Card>

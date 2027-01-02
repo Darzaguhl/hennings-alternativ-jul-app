@@ -271,7 +271,8 @@ def send_placement_emails(messages) -> int:
                 f"<ul>{items}</ul>"
                 f"{link_html(m)}"
                 f"<p>Du hører hvem som leder oppgaven når du sjekker inn. "
-                f"Passer det ikke? Gi tilbakemelding på siden over (eller i appen), eller svar til post@alternativjul.no.</p>"
+                f"Passer det ikke? Gi tilbakemelding på siden over (eller i appen), eller svar til post@alternativjul.no. "
+                f"Kan du ikke komme, må du melde deg av på «Min side» eller i appen.</p>"
                 f"{app_html(m)}"
                 f"<p>Vi gleder oss til å se deg!</p>"
             ),

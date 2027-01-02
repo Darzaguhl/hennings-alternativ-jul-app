@@ -354,7 +354,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signups_end_at",
             "set_signups_open",
             "use_staffing_profiles",
-            "feedback_auto_read",
+            "feedback_tell_read",
             "show_vakt_counts", "vakt_counts_mode", "show_oppgave_counts", "cancel_needs_approval",
             "app_ios_url", "app_android_url", "show_achievements",
             "station_checkin",

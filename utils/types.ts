@@ -109,7 +109,18 @@ export interface PlannedEntry {
   instructions?: string;
 }
 
+// What one has written about a placement. `read` once the planners have dealt with it.
+export interface OwnFeedback {
+  id: number;
+  shift: number;
+  at: string;
+  message: string;
+  read: boolean;
+  reply: { text: string; at: string } | null;
+}
+
 export interface Schedule {
+  feedback?: OwnFeedback[];
   date: string;
   // Practical information every volunteer should know, one point per line.
   volunteer_info?: string;

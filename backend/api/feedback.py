@@ -98,8 +98,8 @@ def as_dict(feedback):
             "at": feedback.read_at,
             "by": _name(feedback.read_by) if feedback.read_by else None,
         } if feedback.read_at else None,
-        # Whether opening it is what tells them, so the dashboard reports what it has shown.
-        "auto_read": feedback.event.feedback_auto_read,
+        # Whether marking it done sends them word that it has been read.
+        "tells_read": feedback.event.feedback_tell_read,
     }
 
 
@@ -111,7 +111,7 @@ def handle(feedback, by, status, note):
     else:
         feedback.handled_by, feedback.handled_at = by, timezone.now()
     feedback.save(update_fields=["status", "handled_note", "handled_by", "handled_at"])
-    if status != PlacementFeedback.STATUS_NEW and feedback.event.feedback_auto_read:
+    if status == PlacementFeedback.STATUS_HANDLED and feedback.event.feedback_tell_read:
         mark_read(feedback, by)
 
 
@@ -129,6 +129,23 @@ def mark_read(feedback, by):
     if taken:
         feedback.refresh_from_db()
         tell_read(feedback)
+
+
+def mine(event, user):
+    """What this person has written about their placements on the event, newest first, as they see it: «read» once
+    it has been dealt with, and the answer if there is one. Never the planners' own note or the AI's sorting."""
+    rows = PlacementFeedback.objects.filter(event=event, user=user).order_by("-created_at", "-pk")
+    return [
+        {
+            "id": f.pk,
+            "shift": f.shift_id,
+            "at": f.created_at,
+            "message": f.message,
+            "read": f.status != PlacementFeedback.STATUS_NEW or f.read_at is not None,
+            "reply": {"text": f.reply, "at": f.replied_at} if f.replied_at else None,
+        }
+        for f in rows
+    ]
 
 
 def reply(feedback, by, text):
