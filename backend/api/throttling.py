@@ -199,6 +199,24 @@ class ArtistFormEmailRateThrottle(EmailRateThrottle):
     scope = "artist_form_email"
 
 
+class NewsletterRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The newsletter form on the front page, per address."""
+
+    scope = "newsletter"
+
+
+class NewsletterEmailRateThrottle(EmailRateThrottle):
+    """Confirmation e-mails to one address, from wherever they are asked for."""
+
+    scope = "newsletter_email"
+
+
+class NewsletterConfirmRateThrottle(ClientAddressMixin, AnonRateThrottle):
+    """The confirm button. The link is signed, so this only stops scripted noise."""
+
+    scope = "newsletter_confirm"
+
+
 class ArtistLookupRateThrottle(UserRateThrottle):
     """Each lookup costs web searches and a fair amount of AI reading."""
 

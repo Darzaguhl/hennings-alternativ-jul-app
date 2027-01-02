@@ -68,6 +68,40 @@ def send_invite_email(invite) -> bool:
         return False
 
 
+def send_newsletter_confirm_email(to, link) -> bool:
+    """«Is this you?», before an address goes on the newsletter list (api/newsletter.py). True only when it was
+    handed over to be sent; without a key (local runs) the link is logged instead. Never raises."""
+
+    if is_invented(to):
+        return True
+    if not settings.RESEND_API_KEY:
+        logger.info("RESEND_API_KEY not set; skipping newsletter confirmation. Link: %s", link)
+        return True
+    payload = {
+        "from": settings.RESEND_FROM_EMAIL,
+        "to": [to],
+        "reply_to": "post@alternativjul.no",
+        "subject": "Bekreft påmeldingen til Hennings nyhetsbrev",
+        "html": (
+            f"<p>Hei!</p><p>Denne adressen er meldt på Hennings nyhetsbrev.</p>"
+            f'<p><a href="{link}">Bekreft påmeldingen</a></p>'
+            f"<p>Lenken gjelder i tre dager. Var det ikke deg, kan du se bort fra e-posten. Da skjer ingenting.</p>"
+        ),
+    }
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return 200 <= response.status < 300
+    except urllib.error.URLError as exc:
+        logger.error("Failed to send newsletter confirmation: %s", exc)
+        return False
+
+
 def send_hotel_email(to, name, subject, line) -> bool:
     """A hotel booking, to someone without an account (an act's contact). True only when it was really handed over
     to be sent, so «sendt» is never shown for a mail that went nowhere. Never raises."""

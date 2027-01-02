@@ -129,6 +129,13 @@ sequenceDiagram
 The door code changes every 30 seconds and is checked by the server, so being logged in is not enough to
 check in. Staff can also check someone in by hand.
 
+### The newsletter
+
+Somebody leaves an address on the website, gets an e-mail and presses «Bekreft»; only then does the API
+add the address to a segment in Resend. The list is kept in Resend alone, where the letters are written and
+sent and where people unsubscribe. It is off until `RESEND_CONTACTS_API_KEY` (a key with full access) and
+`RESEND_NEWSLETTER_SEGMENT_ID` are set on the server. Volunteers and givers are not added by the system.
+
 ### MatServ (food refills)
 
 ```mermaid
