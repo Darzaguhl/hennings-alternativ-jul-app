@@ -7,6 +7,14 @@ from .tests_planning import PlanningBase
 
 
 class StaffingBase(PlanningBase):
+    def setUp(self):
+        super().setUp()
+        self.profiles(True)
+
+    def profiles(self, on):
+        self.event.use_staffing_profiles = on
+        self.event.save()
+
     def standard(self, slot, profile="medium", minimum=0, target=0, priority=None):
         return StaffingStandard.objects.create(
             event=self.event, profile=profile, skill=slot.skill, minimum=minimum, target=target, priority=priority
@@ -58,6 +66,50 @@ class NeedsTests(StaffingBase):
             status([(2, 0, "critical"), (3, 1, "reducible"), (None, 0, "critical")]),
             {"level": "critical", "short": 4, "short_critical": 2},
         )
+
+
+class WithoutProfilesTests(StaffingBase):
+    """The usual case: one set of numbers for every vakt."""
+
+    def setUp(self):
+        super().setUp()
+        self.profiles(False)
+
+    def test_it_is_off_unless_switched_on(self):
+        self.assertFalse(type(self.event)._meta.get_field("use_staffing_profiles").default)
+
+    def test_every_vakt_gets_the_middels_numbers(self):
+        self.standard(self.hosting, "medium", minimum=3, target=5)
+        self.standard(self.hosting, "high", minimum=8, target=12)
+        self.shift.profile = "high"
+        self.shift.save()
+        need = needs(self.hosting, table(self.event), self.shift)
+        self.assertEqual((need["minimum"], need["target"]), (3, 5))
+
+    def test_the_oppgaves_own_priority_counts_and_the_stored_rows_are_kept(self):
+        self.hosting.skill.priority = "reducible"
+        self.hosting.skill.save()
+        self.standard(self.hosting, minimum=1, target=2, priority="critical")
+        self.assertEqual(needs(self.hosting, table(self.event))["priority"], "reducible")
+        self.assertEqual(StaffingStandard.objects.get().priority, "critical")
+        self.profiles(True)
+        self.assertEqual(needs(self.hosting, table(self.event))["priority"], "critical")
+
+    def test_only_the_middels_numbers_tick_off_staffing_as_done(self):
+        def done():
+            items = self.client.get(f"/api/events/{self.event.id}/ready/").data["items"]
+            return next(i for i in items if i["key"] == "staffing")["status"]
+
+        self.client.force_authenticate(user=self.admin)
+        self.standard(self.hosting, "high", minimum=1, target=2)
+        self.assertEqual(done(), "todo")
+        self.standard(self.hosting, "medium", minimum=1, target=2)
+        self.assertEqual(done(), "ok")
+
+    def test_an_admin_can_switch_it(self):
+        self.client.force_authenticate(user=self.admin)
+        reply = self.client.patch(f"/api/events/{self.event.id}/", {"use_staffing_profiles": True}, format="json")
+        self.assertEqual((reply.status_code, reply.data["use_staffing_profiles"]), (200, True))
 
 
 class StaffingApiTests(StaffingBase):

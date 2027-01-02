@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from . import publishing
 from .ai.providers import PROVIDERS
-from .models import Assignment, DoorScreen, Membership, StaffingStandard, WorkPackage
+from .models import Assignment, DoorScreen, Membership, Shift, StaffingStandard, WorkPackage
 from .placement import overview
 from .staffing import table
 from .todo import leaderless_by_shift, upcoming_slots
@@ -47,7 +47,10 @@ def build(event):
 
     add("active", OK if event.is_active else TODO, True)
     add("vakter", OK if shifts and not without_oppgaver else TODO, True, count=len(shifts), without_oppgaver=without_oppgaver)
-    add("staffing", OK if StaffingStandard.objects.filter(event=event).exists() else TODO, True)
+    numbers = StaffingStandard.objects.filter(event=event)
+    if not event.use_staffing_profiles:
+        numbers = numbers.filter(profile=Shift.PROFILE_MEDIUM)  # the only ones that count then
+    add("staffing", OK if numbers.exists() else TODO, True)
     add("leaders", OK if not leaderless else TODO, True, count=leaderless)
     add("placed", OK if placements and not unplaced else TODO, True, unplaced=unplaced, any_placed=placements)
     add("published", OK if placements and not unpublished else TODO, True, people=unpublished, any_placed=placements)

@@ -248,6 +248,10 @@ class Event(models.Model):
     # Who gets a push when a hendelse is marked «haster» (keys from incidents.ALERT_GROUPS). Empty: nobody.
     incident_alert_to = models.JSONField(default=default_incident_alert_to, blank=True)
 
+    # Off: every vakt needs the same number on each oppgave (the Middels row of StaffingStandard, with the oppgave's
+    # own priority). On: each vakt is Lav, Middels or Høy, with numbers of its own.
+    use_staffing_profiles = models.BooleanField(default=False)
+
     # Volunteers see how many have signed up for each vakt, so that the thin ones get filled.
     show_vakt_counts = models.BooleanField(default=True)
     # What the numbers count: everyone who has asked to join (or was placed), or only those a planner has said yes to.
