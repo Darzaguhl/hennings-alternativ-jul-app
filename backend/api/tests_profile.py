@@ -20,8 +20,8 @@ class ProfileBase(PrivacyBase):
         EventCheckIn.objects.create(user=self.mate, shift=self.shift)
         X1Signup.objects.create(event=self.event, user=self.mate)
         common = {"event": self.event, "user": self.mate, "shift": self.shift, "oppgave_slot": self.kitchen}
-        Rating.objects.create(rated_by=self.admin, level="god", note="Fra sjefen", **common)
-        Rating.objects.create(rated_by=self.leader, level="ok", note="Fra lederen", **common)
+        Rating.objects.create(rated_by=self.admin, level="bra", note="Fra sjefen", **common)
+        Rating.objects.create(rated_by=self.leader, level="bra", note="Fra lederen", **common)
         Commendation.objects.create(flagged_by=self.leader, note="Kan mer", **common)
 
         old = make_event(title="Jul 2024", created_by=self.admin, is_active=False)

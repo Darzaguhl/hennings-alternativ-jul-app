@@ -2943,14 +2943,16 @@ class ShiftViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"], url_path="assignments")
     def assignments(self, request, pk=None):
         shift = self.get_object()
-        is_admin = shift.event.can_run(request.user)
-        if not (is_admin or shift.is_led_by(request.user)):
+        # The leadership sees who is placed where, to give a vurdering. Reading only, and the contact details of
+        # people outside one's own team are blanked by the serializer (privacy.py).
+        sees_all = shift.event.is_checkin_staff(request.user)
+        if not (sees_all or shift.is_led_by(request.user)):
             return Response(
-                {"detail": "Only an admin or an oppgave leader on this vakt can view assignments."},
+                {"detail": "Only the leadership or an oppgave leader on this vakt can view assignments."},
                 status=status.HTTP_403_FORBIDDEN,
             )
         assignments = shift.assignments.select_related("user", "confirmed_by")
-        if not is_admin:
+        if not sees_all:
             # A leader sees their own team, not the whole vakt.
             assignments = assignments.filter(oppgave_slot__leaders=request.user)
         serializer = AssignmentSerializer(assignments, many=True, context={"request": request})
@@ -3446,9 +3448,10 @@ class CommendationViewSet(viewsets.ModelViewSet):
     each leader's own flags, so a flagged volunteer -- or any other
     volunteer -- gets an empty list, never someone's flag on them.
 
-    A leader can flag only someone with a confirmed Assignment on an oppgave
-    they lead (admins: anyone assigned on their event's vakter). Flags are
-    raised during the event, so there's no date window enforced here."""
+    An oppgave leader can flag only someone with a confirmed Assignment on an
+    oppgave they lead; eiere, admins, koordinators and ledere anyone assigned
+    on the event's vakter. A leder still sees only their own. Flags are raised
+    during the event, so there's no date window enforced here."""
 
     serializer_class = CommendationSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -3475,16 +3478,16 @@ class CommendationViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        is_admin = shift.event.can_run(requester)
-        if not (is_admin or shift.is_led_by(requester)):
-            raise PermissionDenied("Only an admin or this oppgave's leader can flag someone.")
+        anyone = shift.event.is_checkin_staff(requester)  # eier, admin, koordinator and leder
+        if not (anyone or shift.is_led_by(requester)):
+            raise PermissionDenied("Only the leadership or this oppgave's leader can flag someone.")
         if person.pk == requester.pk:
             raise ValidationError("You can't flag yourself.")
 
         assignment = Assignment.objects.filter(shift=shift, user=person).select_related("oppgave_slot").first()
         if not assignment:
             raise ValidationError("That person isn't assigned to this vakt.")
-        if not (is_admin or assignment.oppgave_slot.is_led_by(requester)):
+        if not (anyone or assignment.oppgave_slot.is_led_by(requester)):
             raise PermissionDenied("That person isn't on an oppgave you lead.")
 
         serializer.save(event=shift.event, oppgave_slot=assignment.oppgave_slot, flagged_by=requester)
@@ -3512,8 +3515,9 @@ class RatingViewSet(viewsets.ModelViewSet):
     ratings on oppgaver the viewer leads. A rated volunteer -- or anyone else
     -- gets an empty list, never a rating of themselves.
 
-    A leader can rate only someone with an Assignment on an oppgave they lead
-    (admins: anyone assigned on their event's vakter), and only once per
+    An oppgave leader can rate only someone with an Assignment on an oppgave
+    they lead; eiere, admins, koordinators and ledere anyone assigned on the
+    event's vakter (a leder still reads only their own). Once per person per
     vakt -- edit the existing rating to change it."""
 
     serializer_class = RatingSerializer
@@ -3543,16 +3547,16 @@ class RatingViewSet(viewsets.ModelViewSet):
         person = serializer.validated_data["user"]
         requester = self.request.user
 
-        is_admin = shift.event.can_run(requester)
-        if not (is_admin or shift.is_led_by(requester)):
-            raise PermissionDenied("Only an admin or this oppgave's leader can rate someone.")
+        anyone = shift.event.is_checkin_staff(requester)  # eier, admin, koordinator and leder
+        if not (anyone or shift.is_led_by(requester)):
+            raise PermissionDenied("Only the leadership or this oppgave's leader can rate someone.")
         if person.pk == requester.pk:
             raise ValidationError("You can't rate yourself.")
 
         assignment = Assignment.objects.filter(shift=shift, user=person).select_related("oppgave_slot").first()
         if not assignment:
             raise ValidationError("That person isn't assigned to this vakt.")
-        if not (is_admin or assignment.oppgave_slot.is_led_by(requester)):
+        if not (anyone or assignment.oppgave_slot.is_led_by(requester)):
             raise PermissionDenied("That person isn't on an oppgave you lead.")
         if Rating.objects.filter(shift=shift, user=person, rated_by=requester).exists():
             raise ValidationError("You have already rated this person on this vakt -- edit the existing rating.")

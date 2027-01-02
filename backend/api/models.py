@@ -1341,7 +1341,7 @@ class Commendation(models.Model):
 
 class Rating(models.Model):
     """A leader's (or admin's) post-event assessment of one volunteer on one
-    vakt: Utmerket / God / Ok / Bekymring. Strictly internal -- the rated
+    vakt: Bra / Bekymring. Strictly internal -- the rated
     volunteer must never be able to read it (see RatingViewSet, which scopes
     the queryset to admins, the rating's author and, if the event allows it,
     the other leaders of that vakt; it is never on a user-facing serializer).
@@ -1357,14 +1357,11 @@ class Rating(models.Model):
     survives the assignment being changed or removed afterwards.
     """
 
-    LEVEL_UTMERKET = "utmerket"
-    LEVEL_GOD = "god"
-    LEVEL_OK = "ok"
+    # Two, as that is all that is done with them: a Bekymring marks the person to be followed up.
+    LEVEL_BRA = "bra"
     LEVEL_BEKYMRING = "bekymring"
     LEVEL_CHOICES = (
-        (LEVEL_UTMERKET, "Utmerket"),
-        (LEVEL_GOD, "God"),
-        (LEVEL_OK, "Ok"),
+        (LEVEL_BRA, "Bra"),
         (LEVEL_BEKYMRING, "Bekymring"),
     )
 

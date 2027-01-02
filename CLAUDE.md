@@ -201,8 +201,10 @@ the admin dashboard.
   (`Event.is_admin`), and erase or delete people. **Koordinator** (`checkin_staff` in the code) runs all the systems:
   påmeldinger, planning, publishing, innsjekk, Drift, matplan, lager, booking, givers, and everything about the
   volunteers (`Event.can_run`). **Leder** has their own oppgave before and during a vakt, and also sees every oppgave
-  on the night, checks people in and reports hendelser (`Event.is_checkin_staff`: koordinator and up, plus leder. It is
-  the door and the night view, never a right to change an oppgave one doesn't lead). A new endpoint needs one of these
+  on the night, checks people in and reports hendelser (`Event.is_checkin_staff`: koordinator and up, plus leder). It is
+  never a right to change an oppgave one doesn't lead. A leder also sees who is placed on every vakt and may give
+  anyone there a vurdering («Bra» or «Bekymring») or a ★, but reads only their own; eiere, admins and koordinators may
+  too and read all. A new endpoint needs one of these
   on purpose. Checks that aren't about one event use `Membership.objects.current()`, never `Membership.objects`, so a
   role runs out with its arrangement.
 - **Requests run side by side** (`gunicorn.conf.py`: one process, eight

@@ -18,7 +18,7 @@ const icon = (name: IconName, focusedName: IconName) =>
 
 function TabBar() {
   const insets = useSafeAreaInsets();
-  const { isLeader, seesHendelser } = useEvent();
+  const { isLeader, isStaff, seesHendelser } = useEvent();
   useAlertTap();
 
   return (
@@ -40,7 +40,7 @@ function TabBar() {
       {/* Only those who need them get the last two. */}
       <Tabs.Screen
         name="team"
-        options={{ title: "Team", tabBarIcon: icon("people-outline", "people"), href: isLeader ? undefined : null }}
+        options={{ title: "Team", tabBarIcon: icon("people-outline", "people"), href: isStaff || isLeader ? undefined : null }}
       />
       <Tabs.Screen
         name="drift"
