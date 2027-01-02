@@ -1393,14 +1393,14 @@ class Rating(models.Model):
 
 
 class StandingOverride(models.Model):
-    """An admin's manual decision about someone's standing, which wins over
-    the automatic one (see api/standing.py) -- e.g. clearing a single bad
-    night's "Bekymring", or flagging a concern the ratings never captured.
-    Internal only, like everything about standing: the volunteer never
-    sees it. A required note says why, so the next admin can tell.
+    """That somebody has marked a person's concern as dealt with («Marker som
+    avklart», see api/standing.py): level «good», and updated_at is when. Rows
+    with «concern» are from when «Følg opp» could be set by hand. Internal
+    only, like everything about standing: the volunteer never sees it. A
+    required note says why, so the next one can tell.
 
     Per user, not per event, because standing spans years; the data it
-    overrides is always read through the requesting admin's own events
+    applies to is always read through the requesting admin's own events
     (see StandingViewSet), so it never exposes another event's records.
     """
 
