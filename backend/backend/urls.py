@@ -22,6 +22,8 @@ from django.db.utils import OperationalError
 from django.http import JsonResponse
 from django.urls import include, path
 
+from api.admin_login import admin_login
+
 
 def health(request):
     """Polled by the hosting platform before cutting traffic over to a new
@@ -42,6 +44,8 @@ def health(request):
 
 urlpatterns = [
     path("health/", health, name="health"),
+    # Before the admin's own addresses, so that this one answers for the login.
+    path("admin/login/", admin_login),
     path("admin/", admin.site.urls),
     path("api/", include("api.urls")),
 ]

@@ -90,6 +90,15 @@ class LoginAccountRateThrottle(ClientAddressMixin, EmailRateThrottle):
         return f"{email}|{self.get_ident(request)}"
 
 
+class AdminLoginRateThrottle(ClientAddressMixin, SimpleRateThrottle):
+    """The server's own /admin/ login, per address: very few people ever use it, so the limit is low."""
+
+    scope = "admin_login"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
 class PasswordSetupRequestRateThrottle(ClientAddressMixin, BusyTimeMixin, AnonRateThrottle):
     """The 'send me a password link' endpoint takes just an email and
     always responds the same way (see request_password_setup) -- without
