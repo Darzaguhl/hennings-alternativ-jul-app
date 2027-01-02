@@ -31,10 +31,10 @@ export default function HistoryScreen() {
     }, [load])
   );
 
-  // The hard one on top, then what is earned, then what is closest.
+  // What is earned first, then what is closest, and the hard one last.
   const achievements = [...(history?.achievements ?? [])].sort(
     (a, b) =>
-      Number(b.rare) - Number(a.rare) ||
+      Number(a.rare) - Number(b.rare) ||
       Number(!!b.earned_on) - Number(!!a.earned_on) ||
       b.progress / b.goal - a.progress / a.goal
   );
@@ -86,7 +86,6 @@ export default function HistoryScreen() {
               label={a.earned_on ? `Oppnådd ${a.earned_on.slice(0, 4)}` : a.goal > 1 ? `${a.progress} av ${a.goal}` : "Ikke ennå"}
             />
           </View>
-          {a.rare ? <Text style={text.label}>DEN VANSKELIGSTE</Text> : null}
           <Text style={text.muted}>{a.description}</Text>
           {!a.earned_on && a.goal > 1 ? (
             <View style={styles.track} accessibilityElementsHidden>
