@@ -331,6 +331,9 @@ class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     viewer_role = serializers.SerializerMethodField()
     signups_open = serializers.BooleanField(read_only=True)
+    signups_end_at = serializers.DateTimeField(read_only=True)
+    # The switch: opens or closes registration now (see Event.signups_open).
+    set_signups_open = serializers.BooleanField(write_only=True, required=False)
     # Whether rewriting volunteer_info should be announced; leave out for yes. Untick for a typo.
     notify_volunteers = serializers.BooleanField(write_only=True, required=False)
 
@@ -348,6 +351,8 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
+            "signups_end_at",
+            "set_signups_open",
             "show_vakt_counts", "vakt_counts_mode", "show_oppgave_counts", "cancel_needs_approval",
             "app_ios_url", "app_android_url", "show_achievements",
             "station_checkin",
@@ -388,7 +393,20 @@ class EventSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data.pop("notify_volunteers", None)
+        validated_data.pop("set_signups_open", None)
         return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        switch = validated_data.pop("set_signups_open", None)
+        # New times take over from an earlier press of the switch.
+        if any(
+            key in validated_data and validated_data[key] != getattr(instance, key)
+            for key in ("signup_opens_at", "signup_closes_at")
+        ):
+            instance.signups_manual, instance.signups_manual_at = None, None
+        if switch is not None:
+            instance.signups_manual, instance.signups_manual_at = switch, timezone.now()
+        return super().update(instance, validated_data)
 
     def validate(self, attrs):
         # A partial update sends only some fields: check the range as it will be.

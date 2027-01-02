@@ -257,6 +257,11 @@ the admin dashboard.
   readable by anyone with a link, so it is kept off the unauthenticated `public_skills`
   catalogue (`PublicSkillSerializer`): never add it there, and never put contact details in it.
 
+- **Registration open or closed (`Event.signups_open`).** Two optional times, and a switch
+  (without a closing time it closes when the event is over: `signups_end_at`)
+  (`signups_manual`, written as `set_signups_open`). The switch wins until the next of the two times is reached
+  after it was used; changing a time hands control back to the times. The dashboard picks day and month only
+  and takes the year from the event's date.
 - **Answering a tilbakemelding (`feedback.reply`).** Whoever may read one may answer it, once; the answer goes
   by e-mail and to «Beskjeder» (`notices.tell_reply`) and marks it handled. `handled_note` stays internal. The
   volunteer's profile shows what they have written (`GET /api/users/{id}/feedback/`) to eier, admin and
