@@ -331,6 +331,7 @@ class EventSerializer(serializers.ModelSerializer):
     created_by = UserSerializer(read_only=True)
     viewer_role = serializers.SerializerMethodField()
     signups_open = serializers.BooleanField(read_only=True)
+    signups_end_at = serializers.DateTimeField(read_only=True)
     # The switch: opens or closes registration now (see Event.signups_open).
     set_signups_open = serializers.BooleanField(write_only=True, required=False)
     # Whether rewriting volunteer_info should be announced; leave out for yes. Untick for a typo.
@@ -350,6 +351,7 @@ class EventSerializer(serializers.ModelSerializer):
             "signup_opens_at",
             "signup_closes_at",
             "signups_open",
+            "signups_end_at",
             "set_signups_open",
             "show_vakt_counts", "vakt_counts_mode", "show_oppgave_counts", "cancel_needs_approval",
             "app_ios_url", "app_android_url", "show_achievements",

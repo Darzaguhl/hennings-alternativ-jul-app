@@ -66,6 +66,28 @@ class SignupSwitchTests(PlanningBase):
         self.assertTrue(self.is_open())
         self.assertIsNone(self.event.signups_manual)
 
+    def over(self, days_ago):
+        """The whole event, its vakter too, lies that far back."""
+        day = (self.days(-days_ago)).date()
+        type(self.event).objects.filter(pk=self.event.pk).update(date=self.days(-days_ago))
+        self.event.shifts.update(date=day)
+
+    def test_without_a_closing_date_it_closes_when_the_event_is_over(self):
+        self.over(2)
+        self.assertFalse(self.is_open())
+        # Opened again by hand, nothing later closes it.
+        self.assertTrue(self.change(set_signups_open=True).data["signups_open"])
+
+    def test_the_last_vakt_counts_when_it_is_after_the_event_date(self):
+        type(self.event).objects.filter(pk=self.event.pk).update(date=self.days(-5))
+        self.event.shifts.update(date=self.days(2).date())
+        self.assertTrue(self.is_open())
+        self.assertEqual(timezone.localtime(self.event.signups_end_at).date(), self.days(2).date())
+
+    def test_a_chosen_closing_date_goes_before_the_event(self):
+        self.change(signup_closes_at=self.days(3))
+        self.assertEqual(self.event.__class__.objects.get(pk=self.event.pk).signups_end_at, self.event.__class__.objects.get(pk=self.event.pk).signup_closes_at)
+
     def test_only_an_admin_can_use_it(self):
         self.assertEqual(self.change(who=self.kari, set_signups_open=False).status_code, 403)
         self.assertTrue(self.is_open())

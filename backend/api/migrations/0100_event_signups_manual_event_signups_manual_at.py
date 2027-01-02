@@ -20,4 +20,9 @@ class Migration(migrations.Migration):
             name='signups_manual_at',
             field=models.DateTimeField(blank=True, help_text='When the switch was last used.', null=True),
         ),
+        migrations.AlterField(
+            model_name='event',
+            name='signup_closes_at',
+            field=models.DateTimeField(blank=True, help_text='Volunteer registration is closed after this time. Blank = when the event is over.', null=True),
+        ),
     ]

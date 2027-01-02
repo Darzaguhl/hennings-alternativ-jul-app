@@ -172,7 +172,7 @@ class Event(models.Model):
     signup_closes_at = models.DateTimeField(
         null=True,
         blank=True,
-        help_text="Volunteer registration is closed after this time. Blank = no upper bound.",
+        help_text="Volunteer registration is closed after this time. Blank = when the event is over.",
     )
     signups_manual = models.BooleanField(
         null=True, blank=True,
@@ -297,24 +297,41 @@ class Event(models.Model):
         return f"{self.title} ({self.code})"
 
     @property
+    def signups_end_at(self):
+        """When registration closes by itself: the chosen time, else the end of
+        the event, which is the day of its last vakt or its own date, whichever
+        is later. None while it has neither."""
+
+        if self.signup_closes_at:
+            return self.signup_closes_at
+        # .all(), so a page that has already fetched the vakter asks nothing more.
+        days = [shift.date for shift in self.shifts.all()]
+        if self.date:
+            days.append(timezone.localtime(self.date).date())
+        if not days:
+            return None
+        return timezone.make_aware(datetime.datetime.combine(max(days), datetime.time.max))
+
+    @property
     def signups_open(self) -> bool:
-        """Whether new volunteers can register right now. Both bounds are
-        optional -- an unset opens_at/closes_at means no lower/upper bound,
-        so a fresh event with neither set is open by default. The switch
-        (signups_manual) wins until one of the bounds is reached after it
-        was used: opening early still closes on the closing date, and closing
-        by hand before the opening date doesn't stop it opening."""
+        """Whether new volunteers can register right now. Without an opening
+        time there is no lower bound; without a closing time it closes when the
+        event is over (signups_end_at). The switch (signups_manual) wins until
+        one of the two is reached after it was used: opening early still closes
+        at the end, and closing by hand before the opening date doesn't stop it
+        opening."""
 
         now = timezone.now()
+        closes = self.signups_end_at
         if self.signups_manual is not None and self.signups_manual_at:
             reached = any(
-                at and self.signups_manual_at < at <= now for at in (self.signup_opens_at, self.signup_closes_at)
+                at and self.signups_manual_at < at <= now for at in (self.signup_opens_at, closes)
             )
             if not reached:
                 return self.signups_manual
         if self.signup_opens_at and now < self.signup_opens_at:
             return False
-        if self.signup_closes_at and now > self.signup_closes_at:
+        if closes and now > closes:
             return False
         return True
 

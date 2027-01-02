@@ -258,6 +258,7 @@ the admin dashboard.
   catalogue (`PublicSkillSerializer`): never add it there, and never put contact details in it.
 
 - **Registration open or closed (`Event.signups_open`).** Two optional times, and a switch
+  (without a closing time it closes when the event is over: `signups_end_at`)
   (`signups_manual`, written as `set_signups_open`). The switch wins until the next of the two times is reached
   after it was used; changing a time hands control back to the times. The dashboard picks day and month only
   and takes the year from the event's date.
