@@ -3582,7 +3582,7 @@ class RatingViewSet(viewsets.ModelViewSet):
 class StandingViewSet(viewsets.ViewSet):
     """Internal volunteer standing -- see api/standing.py. Admin-only and
     read-mostly: standing is derived from ratings, check-ins and flags, and
-    the only thing an admin can write is an override with a reason. Only
+    the only thing they can write is that a concern has been dealt with. Only
     data from events the requester administers is ever counted or listed;
     anyone who administers no event gets an empty list. The volunteer being
     described has no access at all (lookup is by user id, so a volunteer
@@ -3628,10 +3628,10 @@ class StandingViewSet(viewsets.ViewSet):
                 return Response(row)
         return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
-    @action(detail=True, methods=["put", "delete"], url_path="override")
-    def override(self, request, pk=None):
-        """PUT {level: good|concern, note} sets the manual override; DELETE
-        clears it, returning the person to their automatic standing."""
+    @action(detail=True, methods=["put", "delete"], url_path="cleared")
+    def cleared(self, request, pk=None):
+        """PUT {note}: «Marker som avklart», what has happened up to now no longer calls for follow-up. DELETE
+        takes the mark away again."""
         if not any(str(r["user"]) == str(pk) for r in self._rows(request)):
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
         target = get_object_or_404(get_user_model(), pk=pk)
@@ -3640,15 +3640,13 @@ class StandingViewSet(viewsets.ViewSet):
             StandingOverride.objects.filter(user=target).delete()
             return Response(status=status.HTTP_204_NO_CONTENT)
 
-        level = request.data.get("level")
         note = str(request.data.get("note") or "").strip()
-        if level not in dict(StandingOverride.LEVEL_CHOICES):
-            raise ValidationError({"level": "Must be 'good' or 'concern'."})
         if not note:
-            raise ValidationError({"note": "A note explaining the override is required."})
+            raise ValidationError({"note": "Skriv kort hva som er avklart."})
         if len(note) > 300:
-            raise ValidationError({"note": "Keep the note under 300 characters."})
+            raise ValidationError({"note": "Hold det under 300 tegn."})
         StandingOverride.objects.update_or_create(
-            user=target, defaults={"level": level, "note": note, "set_by": request.user}
+            user=target,
+            defaults={"level": StandingOverride.LEVEL_GOOD, "note": note, "set_by": request.user},
         )
         return self.retrieve(request, pk=pk)

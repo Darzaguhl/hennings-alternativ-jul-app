@@ -2,8 +2,8 @@
 of how someone has been to work with, used by admins to filter who gets
 asked back (and, later, who gets the sign-up e-mail).
 
-Nothing here is stored except an admin's manual override
-(StandingOverride): the automatic part is recomputed from the underlying
+Nothing here is stored except that somebody has marked a person's concern as
+dealt with (StandingOverride): the rest is recomputed from the underlying
 ratings, check-ins and flags every time, so it can never go stale or drift
 from the data it summarises.
 
@@ -13,6 +13,12 @@ with the reasons that caused it):
     NO_SHOW_THRESHOLD;
   * new     -- nothing to judge by yet (no ratings, no past attendance data);
   * good    -- everything else.
+
+«Marker som avklart» sets aside what had happened by then: a Bekymring written
+before it, and vakter up to that day, no longer count towards «concern» (they
+are still shown). Anything new brings it back. A StandingOverride with the level
+«good» is such a mark, dated by when it was saved. One with «concern» is from
+when «Følg opp» could be set by hand, and holds until it is marked as dealt with.
 
 A no-show is a *signup* for a past vakt with no check-in from that person
 to that vakt (Assignments are only created at check-in, so signups are the
@@ -150,6 +156,10 @@ def compute_standings(event_ids, today=None):
 
     event_ids = list(event_ids)
     rows = {}
+    overrides = {o.user_id: o for o in StandingOverride.objects.select_related("set_by")}
+    cleared = {
+        user_id: o for user_id, o in overrides.items() if o.level == StandingOverride.LEVEL_GOOD
+    }
 
     def row(user_id):
         if user_id not in rows:
@@ -163,12 +173,20 @@ def compute_standings(event_ids, today=None):
                 "excused": 0,
                 "upcoming": 0,
                 "events": set(),
+                # What has happened since the person was last marked as dealt with; everything, if never.
+                "since": {"bekymring": 0, "attended": 0, "no_shows": 0},
             }
         return rows[user_id]
 
     for rec in attendance_records(event_ids, today):
         r = row(rec["user"])
         r["events"].add(rec["event"])
+        mark = cleared.get(rec["user"])
+        if not mark or rec["date"] > timezone.localtime(mark.updated_at).date():
+            if rec["status"] == STATUS_ATTENDED:
+                r["since"]["attended"] += 1
+            elif rec["status"] == STATUS_NO_SHOW:
+                r["since"]["no_shows"] += 1
         if rec["status"] == STATUS_ATTENDED:
             r["attended"] += 1
         elif rec["status"] == STATUS_WALK_IN:
@@ -180,41 +198,51 @@ def compute_standings(event_ids, today=None):
         elif rec["status"] == STATUS_UPCOMING:
             r["upcoming"] += 1
 
-    for event_id, user_id, level in Rating.objects.filter(event_id__in=event_ids).values_list(
-        "event_id", "user_id", "level"
+    for event_id, user_id, level, changed in Rating.objects.filter(event_id__in=event_ids).values_list(
+        "event_id", "user_id", "level", "updated_at"
     ):
         r = row(user_id)
         r["events"].add(event_id)
         r["ratings"][level] += 1
+        mark = cleared.get(user_id)
+        if level == Rating.LEVEL_BEKYMRING and (not mark or changed > mark.updated_at):
+            r["since"]["bekymring"] += 1
 
     for user_id in Commendation.objects.filter(event_id__in=event_ids).values_list("user_id", flat=True):
         row(user_id)["commendations"] += 1
-
-    overrides = {o.user_id: o for o in StandingOverride.objects.filter(user_id__in=list(rows))}
 
     for user_id, r in rows.items():
         judged = r["attended"] + r["no_shows"]
         r["no_show_rate"] = round(r["no_shows"] / judged, 3) if judged else None
         r["events"] = len(r["events"])
 
+        since = r["since"]
+        judged_since = since["attended"] + since["no_shows"]
         reasons = []
-        if r["ratings"][Rating.LEVEL_BEKYMRING]:
+        if since["bekymring"]:
             reasons.append(REASON_BEKYMRING)
-        if r["no_show_rate"] is not None and r["no_show_rate"] > NO_SHOW_THRESHOLD:
+        if judged_since and since["no_shows"] / judged_since > NO_SHOW_THRESHOLD:
             reasons.append(REASON_NO_SHOWS)
-
-        if reasons:
-            computed = STANDING_CONCERN
-        elif judged == 0 and not r["walk_ins"] and not any(r["ratings"].values()):
-            computed = STANDING_NEW
-        else:
-            computed = STANDING_GOOD
-
-        override = overrides.get(user_id)
         r["reasons"] = reasons
-        r["computed"] = computed
-        r["override"] = override.level if override else None
-        r["override_note"] = override.note if override else ""
-        r["standing"] = override.level if override else computed
+
+        mark = overrides.get(user_id)
+        note = None
+        if mark:
+            by = mark.set_by
+            note = {
+                "at": mark.updated_at,
+                "note": mark.note,
+                "by": (f"{by.first_name} {by.last_name}".strip() or by.email) if by else None,
+            }
+        by_hand = mark is not None and mark.level == StandingOverride.LEVEL_CONCERN
+        r["cleared"] = note if mark and not by_hand else None
+        r["flagged"] = note if by_hand else None
+
+        if reasons or by_hand:
+            r["standing"] = STANDING_CONCERN
+        elif judged == 0 and not r["walk_ins"] and not any(r["ratings"].values()):
+            r["standing"] = STANDING_NEW
+        else:
+            r["standing"] = STANDING_GOOD
 
     return rows

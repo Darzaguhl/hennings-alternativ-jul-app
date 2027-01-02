@@ -3529,58 +3529,61 @@ class StandingTests(TestCase):
         self.assertEqual(row["commendations"], 1)
         self.assertEqual(row["standing"], "good")
 
-    def test_override_wins_over_computed_and_keeps_computed_visible(self):
+    def _clear(self, note="Snakket med henne", user=None):
+        self.client.force_authenticate(user=self.admin)
+        return self.client.put(f"/api/standings/{(user or self.volunteer).id}/cleared/", {"note": note}, format="json")
+
+    def _age_the_mark(self, days):
+        StandingOverride.objects.update(updated_at=timezone.now() - datetime.timedelta(days=days))
+
+    def test_marked_as_dealt_with_sets_aside_what_had_happened(self):
         shift = self._worked(self.volunteer, showed_up=True)
         self._rate(shift, "bekymring")
-        self.client.force_authenticate(user=self.admin)
+        self._worked(self.volunteer, showed_up=False)
+        self.assertEqual(self._row()["reasons"], ["bekymring", "no_shows"])
 
-        response = self.client.put(
-            f"/api/standings/{self.volunteer.id}/override/", {"level": "good", "note": "Engangshendelse, avklart"}, format="json"
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["standing"], "good")
-        self.assertEqual(response.data["computed"], "concern")
-        self.assertEqual(response.data["override_note"], "Engangshendelse, avklart")
+        response = self._clear()
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual((response.data["standing"], response.data["reasons"]), ("good", []))
+        self.assertEqual((response.data["cleared"]["note"], response.data["flagged"]), ("Snakket med henne", None))
+        # Nothing is taken out of what is shown.
+        self.assertEqual((response.data["ratings"]["bekymring"], response.data["no_shows"]), (1, 1))
         self.assertEqual(StandingOverride.objects.get().set_by, self.admin)
 
-    def test_override_can_flag_concern_on_someone_who_looks_fine(self):
+    def test_something_new_brings_the_concern_back(self):
+        self._worked(self.volunteer, showed_up=True, days_ago=20)
+        self._clear()
+        self._age_the_mark(10)
+        self.assertEqual(self._row()["standing"], "good")
+        self._worked(self.volunteer, showed_up=False, days_ago=2)
+        self.assertEqual(self._row()["reasons"], ["no_shows"])
+
+        self._clear("Var syk")
+        self.assertEqual(self._row()["standing"], "good")
+        self._age_the_mark(1)
+        shift = self._worked(self.volunteer, showed_up=True, days_ago=30)
+        self._rate(shift, "bekymring")  # written after the mark, whenever the vakt was
+        self.assertEqual(self._row()["reasons"], ["bekymring"])
+        self.assertEqual(StandingOverride.objects.count(), 1)
+
+    def test_one_set_by_hand_earlier_holds_until_it_is_dealt_with(self):
         self._worked(self.volunteer, showed_up=True)
-        self.client.force_authenticate(user=self.admin)
+        StandingOverride.objects.create(user=self.volunteer, level="concern", note="Meldt av gjest", set_by=self.admin)
+        row = self._row()
+        self.assertEqual((row["standing"], row["flagged"]["note"], row["cleared"]), ("concern", "Meldt av gjest", None))
+        self.assertEqual(self._clear().data["standing"], "good")
 
-        response = self.client.put(
-            f"/api/standings/{self.volunteer.id}/override/", {"level": "concern", "note": "Meldt av gjest"}, format="json"
-        )
-
-        self.assertEqual(response.data["standing"], "concern")
-        self.assertEqual(response.data["computed"], "good")
-
-    def test_override_requires_valid_level_and_a_note(self):
-        self._worked(self.volunteer, showed_up=True)
-        self.client.force_authenticate(user=self.admin)
-        url = f"/api/standings/{self.volunteer.id}/override/"
-
-        self.assertEqual(self.client.put(url, {"level": "good", "note": ""}, format="json").status_code, 400)
-        self.assertEqual(self.client.put(url, {"level": "good", "note": "   "}, format="json").status_code, 400)
-        self.assertEqual(self.client.put(url, {"level": "excellent", "note": "x"}, format="json").status_code, 400)
-        self.assertEqual(self.client.put(url, {"level": "good", "note": "x" * 301}, format="json").status_code, 400)
-        self.assertFalse(StandingOverride.objects.exists())
-
-    def test_override_can_be_updated_and_cleared(self):
+    def test_the_mark_needs_a_note_and_can_be_taken_away(self):
         shift = self._worked(self.volunteer, showed_up=True)
         self._rate(shift, "bekymring")
-        self.client.force_authenticate(user=self.admin)
-        url = f"/api/standings/{self.volunteer.id}/override/"
-        self.client.put(url, {"level": "good", "note": "Første"}, format="json")
-        self.client.put(url, {"level": "concern", "note": "Andre"}, format="json")
+        for note in ("", "   ", "x" * 301):
+            self.assertEqual(self._clear(note).status_code, 400, note)
+        self.assertFalse(StandingOverride.objects.exists())
 
-        self.assertEqual(StandingOverride.objects.count(), 1)
-        self.assertEqual(StandingOverride.objects.get().note, "Andre")
-
-        self.assertEqual(self.client.delete(url).status_code, 204)
+        self._clear()
+        self.assertEqual(self.client.delete(f"/api/standings/{self.volunteer.id}/cleared/").status_code, 204)
         row = self._row()
-        self.assertIsNone(row["override"])
-        self.assertEqual(row["standing"], "concern")  # back to the automatic one
+        self.assertEqual((row["standing"], row["cleared"]), ("concern", None))
 
     def test_list_filters_by_standing_and_sorts_by_name(self):
         good = User.objects.create_user(username="good", password="pw", first_name="Anne", last_name="Berg")
@@ -3603,7 +3606,7 @@ class StandingTests(TestCase):
             self.assertEqual(self.client.get("/api/standings/").data, [])
             self.assertEqual(self.client.get(f"/api/standings/{self.volunteer.id}/").status_code, 404)
             self.assertEqual(
-                self.client.put(f"/api/standings/{self.volunteer.id}/override/", {"level": "good", "note": "x"}, format="json").status_code,
+                self.client.put(f"/api/standings/{self.volunteer.id}/cleared/", {"note": "x"}, format="json").status_code,
                 404,
             )
         self.assertFalse(StandingOverride.objects.exists())
