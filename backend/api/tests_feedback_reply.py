@@ -87,3 +87,77 @@ class FeedbackReplyTests(PlanningBase):
         for other in (self.leader, self.ola, self.kari):
             self.client.force_authenticate(user=other)
             self.assertIn(self.client.get(url).status_code, (403, 404))
+
+
+class FeedbackReadTests(PlanningBase):
+    def setUp(self):
+        super().setUp()
+        told_about_a_vakt(self)
+        Membership.objects.get_or_create(event=self.event, user=self.admin, defaults={"role": Membership.ROLE_ADMIN})
+        with mock.patch("api.feedback.start_sorting"):
+            self.item, problem = feedback_module.submit(self.event, self.kari, self.shift.id, "Kan jeg få en annen oppgave?")
+        self.assertIsNone(problem)
+        Message.objects.all().delete()
+
+    def read(self, who, auto=False):
+        self.client.force_authenticate(user=who)
+        return self.client.post(
+            f"/api/events/{self.event.id}/feedback/{self.item.id}/read/", {"auto": auto}, format="json"
+        )
+
+    def switch_on(self):
+        self.event.feedback_auto_read = True
+        self.event.save(update_fields=["feedback_auto_read"])
+
+    def test_the_button_tells_them_once(self):
+        first = self.read(self.admin)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["read"]["by"], "Boss")
+        self.assertEqual(self.read(self.leader).data["read"]["by"], "Boss")
+        told = Message.objects.get()
+        self.assertEqual((told.user, told.title), (self.kari, "Tilbakemeldingen din er lest"))
+        self.assertIn("Kan jeg få en annen oppgave?", told.body)
+        # Reading it is not dealing with it.
+        self.assertEqual(first.data["status"], "new")
+
+    def test_only_those_who_may_read_it(self):
+        for other in (self.ola, self.kari):
+            self.assertIn(self.read(other).status_code, (403, 404))
+        self.assertFalse(Message.objects.exists())
+
+    def test_opening_it_counts_only_where_the_event_says_so(self):
+        self.assertIsNone(self.read(self.admin, auto=True).data["read"])
+        self.assertFalse(Message.objects.exists())
+        self.switch_on()
+        shown = self.read(self.admin, auto=True)
+        self.assertTrue(shown.data["auto_read"])
+        self.assertIsNotNone(shown.data["read"])
+        self.assertEqual(Message.objects.count(), 1)
+
+    def test_old_ones_already_dealt_with_are_left_alone_when_opened(self):
+        feedback_module.handle(self.item, self.admin, "handled", "")
+        self.switch_on()
+        self.assertIsNone(self.read(self.admin, auto=True).data["read"])
+        self.assertFalse(Message.objects.exists())
+
+    def test_dealing_with_it_counts_as_reading_it_when_automatic(self):
+        self.switch_on()
+        self.client.force_authenticate(user=self.admin)
+        url = f"/api/events/{self.event.id}/feedback/{self.item.id}/handle/"
+        self.assertEqual(self.client.post(url, {"status": "handled"}, format="json").status_code, 200)
+        self.assertEqual(Message.objects.get().title, "Tilbakemeldingen din er lest")
+
+    def test_nothing_more_after_an_answer_or_in_an_ovelse(self):
+        PlacementFeedback.objects.filter(pk=self.item.pk).update(replied_at=self.item.created_at, reply="Ja.")
+        self.assertIsNone(self.read(self.admin).data["read"])
+        PlacementFeedback.objects.filter(pk=self.item.pk).update(replied_at=None, reply="")
+        self.event.is_rehearsal = True
+        self.event.save(update_fields=["is_rehearsal"])
+        self.read(self.admin)
+        self.assertFalse(Message.objects.exists())
+
+    def test_admins_switch_it_on(self):
+        self.client.force_authenticate(user=self.admin)
+        got = self.client.patch(f"/api/events/{self.event.id}/", {"feedback_auto_read": True}, format="json")
+        self.assertEqual(got.status_code, 200, got.data)
+        self.assertTrue(got.data["feedback_auto_read"])

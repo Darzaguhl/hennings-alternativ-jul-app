@@ -187,6 +187,10 @@ class Event(models.Model):
     show_achievements = models.BooleanField(
         default=True, help_text="Whether volunteers see achievements beside the vakter they have done («Julene dine»)."
     )
+    feedback_auto_read = models.BooleanField(
+        default=False,
+        help_text="Tell a volunteer that their tilbakemelding has been read as soon as somebody opens it. Off: a button does it.",
+    )
     volunteer_info = models.TextField(
         blank=True, max_length=4000, help_text="Practical information every volunteer should know, one point per line."
     )
@@ -911,6 +915,9 @@ class PlacementFeedback(models.Model):
     reply = models.TextField(max_length=500, blank=True)
     replied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     replied_at = models.DateTimeField(null=True, blank=True)
+    # When the volunteer was told that it has been read, once. An answer says the same, so none is sent after one.
+    read_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    read_at = models.DateTimeField(null=True, blank=True)
     ai_status = models.CharField(max_length=10, choices=AI_CHOICES, default=AI_PENDING)
     ai_category = models.CharField(max_length=20, blank=True)
     ai_urgency = models.CharField(max_length=10, blank=True)
