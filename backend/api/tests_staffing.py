@@ -95,6 +95,17 @@ class WithoutProfilesTests(StaffingBase):
         self.profiles(True)
         self.assertEqual(needs(self.hosting, table(self.event))["priority"], "critical")
 
+    def test_only_the_middels_numbers_tick_off_staffing_as_done(self):
+        def done():
+            items = self.client.get(f"/api/events/{self.event.id}/ready/").data["items"]
+            return next(i for i in items if i["key"] == "staffing")["status"]
+
+        self.client.force_authenticate(user=self.admin)
+        self.standard(self.hosting, "high", minimum=1, target=2)
+        self.assertEqual(done(), "todo")
+        self.standard(self.hosting, "medium", minimum=1, target=2)
+        self.assertEqual(done(), "ok")
+
     def test_an_admin_can_switch_it(self):
         self.client.force_authenticate(user=self.admin)
         reply = self.client.patch(f"/api/events/{self.event.id}/", {"use_staffing_profiles": True}, format="json")
