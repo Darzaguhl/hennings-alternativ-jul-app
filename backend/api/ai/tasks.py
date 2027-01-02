@@ -540,8 +540,8 @@ class ResearchArtist(Task):
         },
     }
     system = (
-        "Du hjelper de som setter opp programmet på Hennings Alternativ Jul, en frivillig julefeiring i Oslo for folk "
-        "som ellers ville vært alene i julen. Mange gjester er sårbare, og noen sliter med rus eller psykisk helse. "
+        "Du hjelper de som setter opp programmet på Hennings Alternativ Jul, en frivillig julefeiring med og for "
+        "Oslos gate- og rusmiljø. Mange gjester er sårbare, og noen sliter med rus eller psykisk helse. "
         "En artist eller gruppe vil opptre, og du skal finne offentlig informasjon om dem som utøvere.\n\n"
         "Søk ikke bare på det de har sendt. Let selv på de vanlige stedene for artister: Spotify, YouTube, SoundCloud, "
         "Bandcamp, Apple Music, NRK (også Urørt), konsertoversikter som Songkick, Bandsintown og billettsider, norske "
