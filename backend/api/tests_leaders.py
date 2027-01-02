@@ -74,8 +74,8 @@ class OppgaveLeaderTests(TestCase):
         other = {"shift": self.shift.id, "user": self.host.id}
         self.assertEqual(client.post("/api/commendations/", own, format="json").status_code, 201)
         self.assertEqual(client.post("/api/commendations/", other, format="json").status_code, 403)
-        self.assertEqual(client.post("/api/ratings/", {**own, "level": "god"}, format="json").status_code, 201)
-        self.assertEqual(client.post("/api/ratings/", {**other, "level": "god"}, format="json").status_code, 403)
+        self.assertEqual(client.post("/api/ratings/", {**own, "level": "bra"}, format="json").status_code, 201)
+        self.assertEqual(client.post("/api/ratings/", {**other, "level": "bra"}, format="json").status_code, 403)
 
     def test_admin_sees_the_whole_vakt(self):
         Assignment.objects.create(oppgave_slot=self.kitchen, user=self.cook, confirmed_by=self.admin)

@@ -47,9 +47,27 @@ class LederAccessTests(Base):
         for path in (f"{e}/planning/", f"{e}/live/", f"{e}/arrivals/", f"{e}/matserv/", f"{e}/leader-grid/"):
             self.assertEqual(client.get(path).status_code, 200, path)
         # Nothing of an oppgave they don't lead, and none of the systems.
-        for path in (f"{e}/attendance/", f"/api/shifts/{self.shift.id}/board/", f"/api/shifts/{self.shift.id}/assignments/"):
+        for path in (f"{e}/attendance/", f"/api/shifts/{self.shift.id}/board/"):
             self.assertEqual(client.get(path).status_code, 403, path)
         self.assertEqual(client.get(f"{e}/").data["viewer_role"], "leder")
+
+    def test_gives_a_vurdering_for_anyone_placed_and_reads_only_their_own(self):
+        Assignment.objects.create(oppgave_slot=self.slot, user=self.volunteer, confirmed_by=self.owner)
+        about = {"shift": self.shift.id, "user": self.volunteer.id}
+        theirs = self.as_(self.owner).post("/api/ratings/", {**about, "level": "bra"}, format="json")
+        self.assertEqual(theirs.status_code, 201, theirs.data)
+        client = self.as_(self.leder)
+        [placed] = client.get(f"/api/shifts/{self.shift.id}/assignments/").data
+        self.assertEqual((placed["user"]["first_name"], placed["user"]["email"]), ("Frivillig", ""))
+        mine = client.post("/api/ratings/", {**about, "level": "bekymring", "note": "Gikk tidlig"}, format="json")
+        self.assertEqual(mine.status_code, 201, mine.data)
+        self.assertEqual(client.post("/api/commendations/", about, format="json").status_code, 201)
+        self.assertEqual([r["id"] for r in client.get("/api/ratings/").data], [mine.data["id"]])
+        self.assertEqual(client.patch(f"/api/ratings/{theirs.data['id']}/", {"note": "x"}, format="json").status_code, 404)
+        # A frivillig with no part in the leadership still gets neither.
+        other = self.as_(person("annen"))
+        self.assertEqual(other.post("/api/ratings/", {**about, "level": "bra"}, format="json").status_code, 403)
+        self.assertEqual(other.get(f"/api/shifts/{self.shift.id}/assignments/").status_code, 403)
 
     def test_changes_no_setup_and_sends_nothing_to_everyone(self):
         client = self.as_(self.leder)

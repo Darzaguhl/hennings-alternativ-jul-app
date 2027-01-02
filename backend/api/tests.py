@@ -3122,7 +3122,7 @@ class RatingTests(TestCase):
 
     def _rate(self, as_user, shift=None, user=None, **extra):
         self.client.force_authenticate(user=as_user)
-        body = {"shift": (shift or self.shift).id, "user": (user or self.volunteer).id, "level": "god", **extra}
+        body = {"shift": (shift or self.shift).id, "user": (user or self.volunteer).id, "level": "bra", **extra}
         return self.client.post("/api/ratings/", body, format="json")
 
     def _list(self, as_user, query=""):
@@ -3132,7 +3132,7 @@ class RatingTests(TestCase):
         return response.data
 
     def test_leader_can_rate_someone_assigned_on_their_vakt(self):
-        response = self._rate(self.leader, level="utmerket", note="Ledet kjøkkenet")
+        response = self._rate(self.leader, level="bra", note="Ledet kjøkkenet")
 
         self.assertEqual(response.status_code, 201)
         rating = Rating.objects.get()
@@ -3140,7 +3140,7 @@ class RatingTests(TestCase):
         self.assertEqual(rating.rated_by, self.leader)
         self.assertEqual(rating.event, self.event)
         self.assertEqual(rating.oppgave_slot, self.slot)
-        self.assertEqual(rating.level, "utmerket")
+        self.assertEqual(rating.level, "bra")
         self.assertEqual(response.data["user_name"], "Kari Nordmann")
         self.assertEqual(response.data["skill_name"], "Kokk")
 
@@ -3195,25 +3195,27 @@ class RatingTests(TestCase):
         self.assertEqual(response.status_code, 201)
 
     def test_other_levels_do_not_require_a_note(self):
-        for level in ("utmerket", "god", "ok"):
+        for level in ("utmerket", "god", "ok"):  # the levels there used to be
+            self.assertEqual(self._rate(self.leader, level=level).status_code, 400, level)
+        for level in ("bra",):
             Rating.objects.all().delete()
             self.assertEqual(self._rate(self.leader, level=level).status_code, 201, level)
 
     def test_one_rating_per_leader_per_vakt(self):
         self.assertEqual(self._rate(self.leader).status_code, 201)
 
-        self.assertEqual(self._rate(self.leader, level="ok").status_code, 400)
+        self.assertEqual(self._rate(self.leader, level="bra").status_code, 400)
         self.assertEqual(Rating.objects.count(), 1)
 
     def test_two_leaders_of_same_vakt_can_each_rate(self):
         self.assertEqual(self._rate(self.leader).status_code, 201)
-        self.assertEqual(self._rate(self.co_leader, level="ok").status_code, 201)
+        self.assertEqual(self._rate(self.co_leader, level="bra").status_code, 201)
 
         self.assertEqual(Rating.objects.count(), 2)
 
     def test_same_person_can_be_rated_on_two_vakter_by_different_leaders(self):
         self.assertEqual(self._rate(self.leader).status_code, 201)
-        self.assertEqual(self._rate(self.other_leader, shift=self.second_shift, level="utmerket").status_code, 201)
+        self.assertEqual(self._rate(self.other_leader, shift=self.second_shift, level="bra").status_code, 201)
 
         self.assertEqual(Rating.objects.filter(user=self.volunteer).count(), 2)
 
@@ -3237,7 +3239,7 @@ class RatingTests(TestCase):
 
     def test_leader_sees_only_own_by_default(self):
         self._rate(self.leader)
-        self._rate(self.co_leader, level="ok")
+        self._rate(self.co_leader, level="bra")
         self._rate(self.other_leader, shift=self.second_shift)
 
         rows = self._list(self.leader)
@@ -3246,7 +3248,7 @@ class RatingTests(TestCase):
 
     def test_team_visibility_shows_fellow_leaders_ratings_on_own_vakt_only(self):
         self._rate(self.leader)
-        self._rate(self.co_leader, level="ok")
+        self._rate(self.co_leader, level="bra")
         self._rate(self.other_leader, shift=self.second_shift)
         self.event.rating_visibility = Event.RATING_VISIBILITY_TEAM
         self.event.save()
@@ -3273,11 +3275,11 @@ class RatingTests(TestCase):
     def test_author_can_edit_level_and_note(self):
         rating_id = self._rate(self.leader).data["id"]
 
-        response = self.client.patch(f"/api/ratings/{rating_id}/", {"level": "utmerket", "note": "Bedre enn først antatt"}, format="json")
+        response = self.client.patch(f"/api/ratings/{rating_id}/", {"level": "bra", "note": "Bedre enn først antatt"}, format="json")
 
         self.assertEqual(response.status_code, 200)
         rating = Rating.objects.get()
-        self.assertEqual((rating.level, rating.note), ("utmerket", "Bedre enn først antatt"))
+        self.assertEqual((rating.level, rating.note), ("bra", "Bedre enn først antatt"))
 
     def test_editing_to_bekymring_without_note_rejected(self):
         rating_id = self._rate(self.leader).data["id"]
@@ -3285,7 +3287,7 @@ class RatingTests(TestCase):
         response = self.client.patch(f"/api/ratings/{rating_id}/", {"level": "bekymring"}, format="json")
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(Rating.objects.get().level, "god")
+        self.assertEqual(Rating.objects.get().level, "bra")
 
     def test_clearing_note_on_a_bekymring_rejected(self):
         rating_id = self._rate(self.leader, level="bekymring", note="Kom for sent").data["id"]
@@ -3309,9 +3311,9 @@ class RatingTests(TestCase):
         self.event.save()
 
         self.client.force_authenticate(user=self.co_leader)
-        self.assertEqual(self.client.patch(f"/api/ratings/{rating_id}/", {"level": "ok"}, format="json").status_code, 403)
+        self.assertEqual(self.client.patch(f"/api/ratings/{rating_id}/", {"level": "bra"}, format="json").status_code, 403)
         self.assertEqual(self.client.delete(f"/api/ratings/{rating_id}/").status_code, 403)
-        self.assertEqual(Rating.objects.get().level, "god")
+        self.assertEqual(Rating.objects.get().level, "bra")
 
     def test_author_and_admin_can_delete(self):
         first = self._rate(self.leader).data["id"]
@@ -3474,7 +3476,7 @@ class StandingTests(TestCase):
     def test_withdrawn_signup_is_not_a_no_show(self):
         shift = self._worked(self.volunteer, showed_up=False)
         ShiftSignup.objects.filter(shift=shift, user=self.volunteer).delete()
-        self._rate(shift, "ok")
+        self._rate(shift, "bra")
 
         row = self._row()
         self.assertEqual(row["no_shows"], 0)
@@ -3497,11 +3499,11 @@ class StandingTests(TestCase):
 
     def test_good_ratings_alone_give_good_standing(self):
         shift = self._shift()
-        self._rate(shift, "utmerket")
+        self._rate(shift, "bra")
 
         row = self._row()
         self.assertEqual(row["standing"], "good")
-        self.assertEqual(row["ratings"]["utmerket"], 1)
+        self.assertEqual(row["ratings"]["bra"], 1)
 
     def test_checking_in_without_signing_up_counts_as_attendance_not_a_no_show(self):
         shift = self._shift()

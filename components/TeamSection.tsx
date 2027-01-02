@@ -32,9 +32,10 @@ interface Commendation {
   id: number;
   user: number;
   shift: number;
+  flagged_by: number | null;
 }
 
-type RatingLevel = "utmerket" | "god" | "ok" | "bekymring";
+type RatingLevel = "bra" | "bekymring";
 
 interface Rating {
   id: number;
@@ -46,12 +47,10 @@ interface Rating {
 }
 
 const LEVELS: { value: RatingLevel; label: string; color: string; bg: string }[] = [
-  { value: "utmerket", label: "Utmerket", color: "#166534", bg: "#dcfce7" },
-  { value: "god", label: "God", color: "#166534", bg: "#ecfdf5" },
-  { value: "ok", label: "Ok", color: "#475569", bg: "#f1f5f9" },
+  { value: "bra", label: "Bra", color: "#166534", bg: "#dcfce7" },
   { value: "bekymring", label: "Bekymring", color: "#b91c1c", bg: "#fee2e2" },
 ];
-const levelInfo = (level: RatingLevel) => LEVELS.find((l) => l.value === level) ?? LEVELS[2];
+const levelInfo = (level: RatingLevel) => LEVELS.find((l) => l.value === level) ?? LEVELS[0];
 
 const memberName = (user: TeamMember) =>
   `${user.first_name ?? ""} ${user.last_name ?? ""}`.trim() || user.email || user.username;
@@ -62,16 +61,16 @@ const todayIso = () => {
 };
 
 /**
- * A leader's own team, per vakt where they lead an oppgave, with a "Fremhev" button for
- * someone who could take on more responsibility. Renders nothing at all
- * for anyone who doesn't lead a vakt, so it can sit on the event screen
- * for everyone without cluttering non-leaders' view.
+ * The people on a vakt, with a "Fremhev" button for someone who could take on
+ * more responsibility and a vurdering (Bra / Bekymring). An oppgave leader
+ * gets the vakter they lead; the leadership (`all`: eier, admin, koordinator
+ * and leder) every vakt, one opened at a time. Renders nothing when there is
+ * no vakt to show.
  *
- * The flags are internal -- see Commendation on the backend. This screen
- * only ever shows the viewer's own flags (the API scopes them), and the
- * flagged person never gets any indication it happened.
+ * Both are internal -- see Commendation and Rating on the backend. This screen
+ * only ever shows the viewer's own, and the person never gets any indication.
  */
-export default function TeamSection({ eventId }: { eventId: number }) {
+export default function TeamSection({ eventId, all = false }: { eventId: number; all?: boolean }) {
   const { apiFetch, currentUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [shifts, setShifts] = useState<LedShift[]>([]);
@@ -86,6 +85,8 @@ export default function TeamSection({ eventId }: { eventId: number }) {
   const [ratingKey, setRatingKey] = useState<string | null>(null);
   const [ratingLevel, setRatingLevel] = useState<RatingLevel | null>(null);
   const [ratingNote, setRatingNote] = useState("");
+  // With every vakt listed, which ones are unfolded. Today's is from the start.
+  const [opened, setOpened] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,7 +95,7 @@ export default function TeamSection({ eventId }: { eventId: number }) {
       if (!shiftsRes.ok) throw new Error(`shifts ${shiftsRes.status}`);
       const allShifts: LedShift[] = await shiftsRes.json();
       const led = allShifts
-        .filter((s) => s.is_led_by_viewer)
+        .filter((s) => all || s.is_led_by_viewer)
         .sort((a, b) => `${a.date} ${a.start_time}`.localeCompare(`${b.date} ${b.start_time}`));
       setShifts(led);
       if (led.length === 0) return;
@@ -117,13 +118,15 @@ export default function TeamSection({ eventId }: { eventId: number }) {
     } finally {
       setLoading(false);
     }
-  }, [apiFetch, eventId]);
+  }, [apiFetch, eventId, all]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const flagFor = (shiftId: number, userId: number) => flags.find((f) => f.shift === shiftId && f.user === userId);
+  // One's own only: those who run the event are sent everybody's.
+  const flagFor = (shiftId: number, userId: number) =>
+    flags.find((f) => f.shift === shiftId && f.user === userId && f.flagged_by === currentUser?.id);
 
   const handleFlag = useCallback(
     async (shiftId: number, userId: number) => {
@@ -164,7 +167,7 @@ export default function TeamSection({ eventId }: { eventId: number }) {
   const handleRate = useCallback(
     async (shiftId: number, userId: number, existing?: Rating) => {
       if (!ratingLevel) {
-        Alert.alert("Velg en vurdering", "Velg Utmerket, God, Ok eller Bekymring først.");
+        Alert.alert("Velg en vurdering", "Velg Bra eller Bekymring først.");
         return;
       }
       if (ratingLevel === "bekymring" && !ratingNote.trim()) {
@@ -262,31 +265,40 @@ export default function TeamSection({ eventId }: { eventId: number }) {
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Oppgavene du leder</Text>
+        <Text style={styles.sectionTitle}>{all ? "Alle vakter" : "Oppgavene du leder"}</Text>
         <TouchableOpacity onPress={load}>
           <Text style={styles.refreshText}>Oppdater</Text>
         </TouchableOpacity>
       </View>
       <Text style={styles.hint}>
-        Fremhev noen som kan ta mer ansvar, og vurder de frivillige etter vakten. Kun admin og du ser dette — personen
-        får ikke vite om det.
+        Fremhev noen som kan ta mer ansvar, og vurder de frivillige etter vakten. Kun eier, admin, koordinator og du ser
+        dette — personen får ikke vite om det.
       </Text>
 
       {shifts.map((shift) => {
         const members = (teams[shift.id] ?? []).filter((a) => a.user.id !== currentUser?.id);
+        const unfolded = !all || (opened[shift.id] ?? shift.date === today);
         return (
           <View key={shift.id} style={styles.card}>
-            <Text style={styles.shiftTitle}>
-              {shift.title}
-              {shift.date === today ? " · i dag" : ` · ${shift.date}`}
-            </Text>
-            <Text style={styles.meta}>
-              {shift.start_time.slice(0, 5)}–{shift.end_time.slice(0, 5)}
-            </Text>
+            <TouchableOpacity
+              disabled={!all}
+              accessibilityRole={all ? "button" : undefined}
+              accessibilityState={all ? { expanded: unfolded } : undefined}
+              onPress={() => setOpened((prev) => ({ ...prev, [shift.id]: !unfolded }))}
+            >
+              <Text style={styles.shiftTitle}>
+                {shift.title}
+                {shift.date === today ? " · i dag" : ` · ${shift.date}`}
+              </Text>
+              <Text style={styles.meta}>
+                {shift.start_time.slice(0, 5)}–{shift.end_time.slice(0, 5)}
+                {all ? ` · ${members.length} ${members.length === 1 ? "person" : "personer"} · ${unfolded ? "Skjul" : "Vis"}` : ""}
+              </Text>
+            </TouchableOpacity>
 
-            {members.length === 0 && <Text style={styles.placeholder}>Ingen tildelt ennå.</Text>}
+            {unfolded && members.length === 0 && <Text style={styles.placeholder}>Ingen tildelt ennå.</Text>}
 
-            {members.map((assignment) => {
+            {(unfolded ? members : []).map((assignment) => {
               const key = `${shift.id}-${assignment.user.id}`;
               const flag = flagFor(shift.id, assignment.user.id);
               const rating = ratingFor(shift.id, assignment.user.id);
