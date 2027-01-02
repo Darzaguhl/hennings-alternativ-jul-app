@@ -1094,7 +1094,7 @@ class UserViewSet(viewsets.ModelViewSet):
         if not events:
             return Response({"detail": "Bare eier, admin og koordinator kan se dette."}, status=status.HTTP_403_FORBIDDEN)
         items = PlacementFeedback.objects.filter(user=self.get_object(), event__in=events).select_related(
-            "event", "user", "shift", "oppgave_slot__skill", "replied_by"
+            "event", "user", "shift", "oppgave_slot__skill", "replied_by", "read_by"
         ).order_by("-created_at")
         return Response({"items": [feedback_module.as_dict(item) for item in items]})
 
@@ -2115,6 +2115,19 @@ class EventViewSet(viewsets.ModelViewSet):
         if new_status not in (PlacementFeedback.STATUS_NEW, PlacementFeedback.STATUS_HANDLED, PlacementFeedback.STATUS_DISMISSED):
             return Response({"detail": "Ugyldig status."}, status=status.HTTP_400_BAD_REQUEST)
         feedback_module.handle(item, request.user, new_status, request.data.get("note"))
+        return Response(feedback_module.as_dict(item))
+
+    @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/read")
+    def read_feedback(self, request, pk=None, feedback_id=None):
+        """POST {auto}: tell the volunteer it has been read, once. `auto` is the dashboard saying it has just shown
+        it, which only counts where the event asks for that and nobody has dealt with it. Whoever may read it
+        may do this."""
+        event = self.get_object()
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can do this."}, status=status.HTTP_403_FORBIDDEN)
+        item = get_object_or_404(feedback_module.visible_to(event, request.user).distinct(), pk=feedback_id)
+        if not request.data.get("auto") or (event.feedback_auto_read and item.status == PlacementFeedback.STATUS_NEW):
+            feedback_module.mark_read(item, request.user)
         return Response(feedback_module.as_dict(item))
 
     @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/reply")

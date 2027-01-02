@@ -61,7 +61,7 @@ def visible_to(event, user):
     """The feedback this person may read: the people running the planning see all of it, an oppgave leader
     only what is about an oppgave they lead."""
     queryset = PlacementFeedback.objects.filter(event=event).select_related(
-        "event", "user", "shift", "oppgave_slot__skill", "replied_by"
+        "event", "user", "shift", "oppgave_slot__skill", "replied_by", "read_by"
     )
     if event.can_run(user):
         return queryset
@@ -94,6 +94,12 @@ def as_dict(feedback):
             "at": feedback.replied_at,
             "by": _name(feedback.replied_by) if feedback.replied_by else None,
         } if feedback.replied_at else None,
+        "read": {
+            "at": feedback.read_at,
+            "by": _name(feedback.read_by) if feedback.read_by else None,
+        } if feedback.read_at else None,
+        # Whether opening it is what tells them, so the dashboard reports what it has shown.
+        "auto_read": feedback.event.feedback_auto_read,
     }
 
 
@@ -105,6 +111,24 @@ def handle(feedback, by, status, note):
     else:
         feedback.handled_by, feedback.handled_at = by, timezone.now()
     feedback.save(update_fields=["status", "handled_note", "handled_by", "handled_at"])
+    if status != PlacementFeedback.STATUS_NEW and feedback.event.feedback_auto_read:
+        mark_read(feedback, by)
+
+
+def mark_read(feedback, by):
+    """Tell the volunteer that their tilbakemelding has been read: in «Beskjeder» and as an app alert, once.
+    Nothing is sent once it is answered, to whoever wrote it about their own, or in an øvelse."""
+    from .notices import tell_read
+
+    if by.pk == feedback.user_id:
+        return
+    # One update that only takes the first time, so two planners opening it send one message.
+    taken = PlacementFeedback.objects.filter(pk=feedback.pk, read_at__isnull=True, replied_at__isnull=True).update(
+        read_at=timezone.now(), read_by=by,
+    )
+    if taken:
+        feedback.refresh_from_db()
+        tell_read(feedback)
 
 
 def reply(feedback, by, text):

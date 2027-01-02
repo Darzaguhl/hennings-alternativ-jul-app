@@ -52,6 +52,17 @@ def _tell(event, users, lines, push_body, *, title="Endring i planen din", kind=
     return len(users)
 
 
+def tell_read(feedback):
+    """That somebody has read a volunteer's tilbakemelding. No e-mail: it is not news worth one."""
+    if feedback.event.is_rehearsal:
+        return
+    about = f"{feedback.shift.title} ({when(feedback.shift)})"
+    push.notify(
+        _told(pk=feedback.user_id), "Tilbakemeldingen din er lest", f"Vi har lest det du skrev om {about}.",
+        {"type": "placement"}, lines=[f"Vi har lest det du skrev om {about}: «{feedback.message}»"],
+    )
+
+
 def tell_reply(feedback):
     """A planner's answer to a volunteer's tilbakemelding."""
     lines = [
