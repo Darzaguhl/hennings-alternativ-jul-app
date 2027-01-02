@@ -174,6 +174,12 @@ class Event(models.Model):
         blank=True,
         help_text="Volunteer registration is closed after this time. Blank = no upper bound.",
     )
+    signups_manual = models.BooleanField(
+        null=True, blank=True,
+        help_text="Registration opened (yes) or closed (no) with the switch. Holds until the next of the two times "
+        "above arrives. Blank = the times decide.",
+    )
+    signups_manual_at = models.DateTimeField(null=True, blank=True, help_text="When the switch was last used.")
     app_ios_url = models.URLField(
         blank=True, help_text="Where the app is downloaded for iPhone. The prompts to get the app are hidden while both are blank."
     )
@@ -294,9 +300,18 @@ class Event(models.Model):
     def signups_open(self) -> bool:
         """Whether new volunteers can register right now. Both bounds are
         optional -- an unset opens_at/closes_at means no lower/upper bound,
-        so a fresh event with neither set is open by default."""
+        so a fresh event with neither set is open by default. The switch
+        (signups_manual) wins until one of the bounds is reached after it
+        was used: opening early still closes on the closing date, and closing
+        by hand before the opening date doesn't stop it opening."""
 
         now = timezone.now()
+        if self.signups_manual is not None and self.signups_manual_at:
+            reached = any(
+                at and self.signups_manual_at < at <= now for at in (self.signup_opens_at, self.signup_closes_at)
+            )
+            if not reached:
+                return self.signups_manual
         if self.signup_opens_at and now < self.signup_opens_at:
             return False
         if self.signup_closes_at and now > self.signup_closes_at:
