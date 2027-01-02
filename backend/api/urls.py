@@ -8,6 +8,7 @@ from .artist_views import (
 )
 from .calendar_views import HotelBookingViewSet, HotelRequestViewSet, ProgrammeSlotViewSet
 from .donor_intake_views import donor_inbox_ingest, donor_offer
+from .newsletter import newsletter_confirm, newsletter_signup, newsletter_status
 from .crm_views import (
     DonorContactViewSet, DonorMessageViewSet, DonorNoteViewSet, DonorViewSet, FoodItemViewSet, GuestCountViewSet, PlanLineViewSet,
     crm_forecast, crm_import, crm_plan_year, crm_summary,
@@ -104,6 +105,9 @@ urlpatterns = [
     path('crm/summary/', crm_summary, name='crm-summary'),
     path('crm/inbox/ingest/', donor_inbox_ingest, name='donor-inbox-ingest'),
     path('public/donor-offer/', donor_offer, name='donor-offer'),
+    path('public/newsletter/', newsletter_status, name='newsletter-status'),
+    path('public/newsletter/signup/', newsletter_signup, name='newsletter-signup'),
+    path('public/newsletter/confirm/', newsletter_confirm, name='newsletter-confirm'),
     path('public/artist-application/', artist_application, name='artist-application'),
     path('crm/import/', crm_import, name='crm-import'),
     # The Azure sign-in (Google, Apple, Meta, e-mail code) -- see api/social_views.py.

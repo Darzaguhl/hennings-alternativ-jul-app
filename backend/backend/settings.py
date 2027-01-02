@@ -106,6 +106,9 @@ REST_FRAMEWORK = {
         "artist_form": "10/hour",
         "artist_form_email": "3/day",
         "artist_lookup": "30/day",
+        "newsletter": "10/hour",
+        "newsletter_email": "3/day",
+        "newsletter_confirm": "30/hour",
         "donor_ingest": "600/hour",
         "plan": "240/hour",
         "plan_busy": "2400/hour",
@@ -281,6 +284,11 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # indication why. `or` treats blank the same as unset.
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY") or ""
 RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL") or "Hennings Alternativ Jul <onboarding@resend.dev>"
+
+# The newsletter (api/newsletter.py). RESEND_API_KEY only needs to send; adding people to the list takes a key with
+# full access, and the id of the segment they go into. Without both, the website does not offer the newsletter.
+RESEND_CONTACTS_API_KEY = (os.environ.get("RESEND_CONTACTS_API_KEY") or "").strip()
+RESEND_NEWSLETTER_SEGMENT_ID = (os.environ.get("RESEND_NEWSLETTER_SEGMENT_ID") or "").strip()
 
 # The feed that puts mail from the shared mailbox into the donor inbox (POST /api/crm/inbox/ingest/). Off until a
 # long random token is set; whatever sends the mail (Power Automate, a forwarding service) presents it as a Bearer
