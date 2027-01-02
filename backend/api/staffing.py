@@ -1,9 +1,10 @@
 """What each oppgave needs on a vakt: the fewest people it can function on
 (minimum), the number wanted (mål) and how much the vakt depends on it (priority).
 
-The numbers come from the vakt's profile (Lav, Middels, Høy), set per event and
-oppgave in StaffingStandard. An oppgave slot's own min_count wins over the
-profile's minimum, so a one-off vakt can still be set by hand."""
+The numbers are set per event and oppgave in StaffingStandard: one set for every
+vakt, or, where the event uses profiles, one for each of Lav, Middels and Høy. An
+oppgave slot's own min_count wins over that minimum, so a one-off vakt can still
+be set by hand."""
 
 from django.db.models import Count
 
@@ -16,8 +17,18 @@ RANK = {Skill.PRIORITY_CRITICAL: 0, Skill.PRIORITY_IMPORTANT: 1, Skill.PRIORITY_
 
 
 def table(event):
-    """The event's profile numbers, keyed by (profile, skill id). One query."""
-    return {(row.profile, row.skill_id): row for row in StaffingStandard.objects.filter(event=event)}
+    """The event's numbers, keyed by (profile, skill id). One query. Without profiles
+    every vakt gets the Middels numbers and the oppgave's own priority; the other
+    rows are kept for if profiles are switched on again."""
+    rows = StaffingStandard.objects.filter(event=event)
+    if event.use_staffing_profiles:
+        return {(row.profile, row.skill_id): row for row in rows}
+    same = {}
+    for row in rows.filter(profile=Shift.PROFILE_MEDIUM):
+        row.priority = None  # in memory only, never saved
+        for profile, _ in Shift.PROFILE_CHOICES:
+            same[(profile, row.skill_id)] = row
+    return same
 
 
 def needs(slot, standards, shift=None):

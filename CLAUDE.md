@@ -257,6 +257,9 @@ the admin dashboard.
   readable by anyone with a link, so it is kept off the unauthenticated `public_skills`
   catalogue (`PublicSkillSerializer`): never add it there, and never put contact details in it.
 
+- **Staffing numbers (`staffing.table`).** One minimum and target per oppgave for every vakt (the `medium` rows,
+  with the oppgave's own priority). Only with `Event.use_staffing_profiles` (off by default) do the vakt profiles
+  Lav/Middels/Høy count; the rows for them are kept either way.
 - **Registration open or closed (`Event.signups_open`).** Two optional times, and a switch
   (without a closing time it closes when the event is over: `signups_end_at`)
   (`signups_manual`, written as `set_signups_open`). The switch wins until the next of the two times is reached
