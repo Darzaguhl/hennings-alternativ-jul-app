@@ -101,7 +101,8 @@ app/                        Expo Router screens (file-based routing)
     team.tsx                    «Team»: a leader's own people (tab only for oppgave leaders)
     drift.tsx                   «Drift»: bemanning nå, «Hent hjelp», hendelser, check-in code, pool
     profile.tsx                 Profile, Frivilligkortet, «Julene dine», hotel, «Slett konto»
-    historie.tsx, kart.tsx, lager.tsx   «Julene dine», the house map, photographing a gift
+    historie.tsx, kart.tsx, lager.tsx   «Julene dine» (what one has done, and achievements), the house map,
+                                photographing a gift
 components/                 Sections used by the screens; ui/kit.tsx has the shared pieces
                             (Screen, Card, Button, Badge, EmptyState, text styles)
 utils/                      AuthContext (login, apiFetch), EventContext (active event and what

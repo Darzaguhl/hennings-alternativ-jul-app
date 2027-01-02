@@ -10,7 +10,8 @@ from rest_framework.test import APITestCase
 from . import publishing
 from .email import send_placement_emails
 from .models import (
-    Assignment, Event, EventCheckIn, Membership, OppgaveSlot, Shift, ShiftSignup, SignupLog, Skill, User, VaktDecision,
+    Assignment, DriveRun, DriveStop, Event, EventCheckIn, Membership, OppgaveSlot, Shift, ShiftSignup, SignupLog, Skill,
+    User, VaktDecision, WorkPackage,
 )
 
 
@@ -56,7 +57,10 @@ class HistoryTests(APITestCase):
 
     def test_nothing_yet(self):
         data = self.get()
-        self.assertEqual(data["totals"], {"vakter": 0, "juler": 0})
+        self.assertEqual(
+            data["totals"],
+            {"vakter": 0, "juler": 0, "days": 0, "hours": 0, "oppgaver": [], "tasks_done": 0, "drive_stops": 0},
+        )
         self.assertEqual(self.earned(data), set())
         self.assertTrue(data["achievements_on"])
 
@@ -69,17 +73,58 @@ class HistoryTests(APITestCase):
         self.attend(second, datetime.date(2025, 12, 28), Skill.objects.create(name="Vertskap"))
 
         data = self.get()
-        self.assertEqual(data["totals"], {"vakter": 4, "juler": 2})
+        self.assertEqual((data["totals"]["vakter"], data["totals"]["juler"]), (4, 2))
         self.assertEqual([y["year"] for y in data["years"]], ["2025", "2024"])
         self.assertEqual(data["years"][1]["vakter"][0]["oppgave"], "Kjøkken")
         self.assertEqual(
             self.earned(data),
-            {"first", "christmas_eve", "night", "setup", "cleanup", "three_in_one", "allround", "back"},
+            {"first", "christmas_eve", "night", "setup", "cleanup", "three_in_one", "allround", "back", "every_day"},
         )
         by_key = {a["key"]: a for a in data["achievements"]}
         self.assertEqual(by_key["three_in_one"]["earned_on"], datetime.date(2024, 12, 25))
         self.assertEqual(by_key["ten"]["progress"], 4)
         self.assertEqual(by_key["five_years"]["progress"], 2)
+
+    def test_what_was_done(self):
+        event = make_event("Jul 2024", 2024)
+        self.attend(event, datetime.date(2024, 12, 24), self.kitchen, start=(10, 0), end=(16, 0))
+        # Overlaps the first by two hours, which are counted once.
+        self.attend(event, datetime.date(2024, 12, 24), self.guard, start=(14, 0), end=(20, 0))
+        self.attend(event, datetime.date(2024, 12, 25), self.kitchen, start=(22, 0), end=(8, 0))
+        package = WorkPackage.objects.create(event=event, area="Kjøkken", title="Rigg")
+        package.tasks.create(title="Sette ut bord", done_at=timezone.now(), done_by=self.user)
+        package.tasks.create(title="Dekke", done_at=timezone.now(), done_by=make_user("annen"))
+        run = DriveRun.objects.create(event=event, date=datetime.date(2024, 12, 23))
+        DriveStop.objects.create(run=run, place="Bakeriet", done_at=timezone.now(), done_by=self.user)
+
+        totals = self.get()["totals"]
+        self.assertEqual((totals["vakter"], totals["days"], totals["hours"]), (3, 2, 20))
+        self.assertEqual(totals["oppgaver"], [{"name": "Kjøkken", "count": 2}, {"name": "Vakthold", "count": 1}])
+        self.assertEqual((totals["tasks_done"], totals["drive_stops"]), (1, 1))
+        year = self.get()["years"][0]
+        self.assertEqual((year["days"], year["hours"]), (2, 20))
+        self.assertEqual((year["vakter"][0]["start_time"], year["vakter"][0]["end_time"]), ("10:00", "16:00"))
+
+    def every_day(self):
+        return next((a for a in self.get()["achievements"] if a["key"] == "every_day"), None)
+
+    def test_every_day_is_one_vakt_a_day_not_every_vakt(self):
+        event = make_event("Jul 2025", 2025, is_active=True)
+        dates = [datetime.date(2025, 12, day) for day in (20, 24, 28)]
+        make_shift(event, dates[0], start=(16, 0), end=(20, 0))  # one they did not take
+        make_shift(event, dates[2], start=(16, 0), end=(20, 0))
+        for date in dates[:2]:
+            self.attend(event, date)
+        got = self.every_day()
+        self.assertEqual((got["progress"], got["goal"], got["earned_on"], got["rare"]), (2, 3, None, True))
+        self.attend(event, dates[2])
+        got = self.every_day()
+        self.assertEqual((got["progress"], got["goal"], got["earned_on"]), (3, 3, dates[2]))
+
+    def test_a_short_try_out_cannot_earn_every_day(self):
+        event = make_event("Prøve", 2024)
+        self.attend(event, datetime.date(2024, 12, 24))
+        self.assertIsNone(self.every_day())
 
     def test_signing_up_without_turning_up_earns_nothing(self):
         event = make_event("Jul 2024", 2024)
