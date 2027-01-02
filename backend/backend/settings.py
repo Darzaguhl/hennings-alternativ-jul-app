@@ -37,6 +37,14 @@ DEBUG = os.environ.get("DJANGO_DEBUG", "True") == "True"
 
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",")
 
+# Hosted, HTTPS ends at the host's relay, which says so in this header; plain HTTP is redirected there.
+# Browsers are told to keep to HTTPS for a year, and the admin's cookies are never sent without it.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 365
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 AUTH_USER_MODEL = "api.User"
 
 # Email backend (first) handles login by email; ModelBackend (fallback)
@@ -78,6 +86,7 @@ REST_FRAMEWORK = {
         "register_busy": "60/hour",
         "login": "60/hour",
         "login_busy": "600/hour",
+        "admin_login": "10/hour",
         "password_setup_request": "20/hour",
         "password_setup_request_busy": "200/hour",
         "password_setup_confirm": "20/hour",
