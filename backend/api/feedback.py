@@ -47,7 +47,10 @@ def _sort(feedback_id):
         feedback.ai_suggestion = data["suggestion"]
         feedback.ai_wished_oppgave = data["wished_oppgave"] or ""
         feedback.ai_model = result.model
-        feedback.save()
+        # Only what the sorting wrote: a person may have answered while it was at work.
+        feedback.save(update_fields=[
+            "ai_status", "ai_category", "ai_urgency", "ai_summary", "ai_suggestion", "ai_wished_oppgave", "ai_model",
+        ])
     except Exception:  # noqa: BLE001 -- a sorting problem must never lose the feedback itself
         log.warning("Could not sort feedback %s", feedback_id, exc_info=True)
     finally:
@@ -57,7 +60,9 @@ def _sort(feedback_id):
 def visible_to(event, user):
     """The feedback this person may read: the people running the planning see all of it, an oppgave leader
     only what is about an oppgave they lead."""
-    queryset = PlacementFeedback.objects.filter(event=event).select_related("user", "shift", "oppgave_slot__skill")
+    queryset = PlacementFeedback.objects.filter(event=event).select_related(
+        "event", "user", "shift", "oppgave_slot__skill", "replied_by"
+    )
     if event.can_run(user):
         return queryset
     return queryset.filter(oppgave_slot__leaders=user)
@@ -83,6 +88,12 @@ def as_dict(feedback):
             "wished_oppgave": feedback.ai_wished_oppgave,
         },
         "handled_note": feedback.handled_note,
+        "event": {"id": feedback.event_id, "title": feedback.event.title},
+        "reply": {
+            "text": feedback.reply,
+            "at": feedback.replied_at,
+            "by": _name(feedback.replied_by) if feedback.replied_by else None,
+        } if feedback.replied_at else None,
     }
 
 
@@ -93,7 +104,28 @@ def handle(feedback, by, status, note):
         feedback.handled_by, feedback.handled_at = None, None
     else:
         feedback.handled_by, feedback.handled_at = by, timezone.now()
-    feedback.save()
+    feedback.save(update_fields=["status", "handled_note", "handled_by", "handled_at"])
+
+
+def reply(feedback, by, text):
+    """Answer the volunteer, by e-mail and in their «Beskjeder» (and as an app alert), and mark it dealt with.
+    Once per piece of feedback. Returns None, or a message saying why it was not sent. An øvelse tells nobody."""
+    from .notices import tell_reply
+
+    text = str(text or "").strip()
+    if not 1 <= len(text) <= 500:
+        return "Skriv et svar på inntil 500 tegn."
+    now = timezone.now()
+    # One update that only takes if nobody has answered, so two planners cannot both send.
+    taken = PlacementFeedback.objects.filter(pk=feedback.pk, replied_at__isnull=True).update(
+        reply=text, replied_by=by, replied_at=now,
+        status=PlacementFeedback.STATUS_HANDLED, handled_by=by, handled_at=now,
+    )
+    if not taken:
+        return "Denne er allerede besvart."
+    feedback.refresh_from_db()
+    tell_reply(feedback)
+    return None
 
 
 MAX_PER_DAY = 20

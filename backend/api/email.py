@@ -237,6 +237,18 @@ def send_placement_emails(messages) -> int:
                     f"<p>Spørsmål? Svar til post@alternativjul.no.</p>"
                 ),
             }
+        if m["kinds"] == {"reply"}:  # an answer to their tilbakemelding
+            return {
+                "from": settings.RESEND_FROM_EMAIL,
+                "to": [m["to"]],
+                "subject": "Svar på tilbakemeldingen din – Alternativ Jul",
+                "html": (
+                    f"<p>Hei{' ' + name if name else ''}!</p>"
+                    f"<ul>{items}</ul>"
+                    f"{link_html(m)}"
+                    f"<p>Spørsmål? Svar til post@alternativjul.no.</p>"
+                ),
+            }
         if m["kinds"] == {"drive"}:
             return {
                 "from": settings.RESEND_FROM_EMAIL,
