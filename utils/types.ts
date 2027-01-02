@@ -64,11 +64,30 @@ export interface ScheduleEntry {
 }
 
 // «Julene dine» (see /users/me/history/).
+export interface WorkDone {
+  days: number;
+  // Going by the vaktplan.
+  hours: number;
+  oppgaver: { name: string; count: number }[];
+}
+
 export interface History {
-  totals: { vakter: number; juler: number };
-  years: { year: string; vakter: { shift_title: string; date: string; oppgave: string | null }[] }[];
+  totals: WorkDone & { vakter: number; juler: number; tasks_done: number; drive_stops: number };
+  years: (WorkDone & {
+    year: string;
+    vakter: { shift_title: string; date: string; start_time: string | null; end_time: string | null; oppgave: string | null }[];
+  })[];
   achievements_on: boolean;
-  achievements: { key: string; title: string; description: string; goal: number; progress: number; earned_on: string | null }[];
+  // `rare`: the hard one, shown apart.
+  achievements: {
+    key: string;
+    title: string;
+    description: string;
+    goal: number;
+    progress: number;
+    earned_on: string | null;
+    rare: boolean;
+  }[];
 }
 
 // Where they were told they are placed, when the plan was published. Not the live plan, which is a draft
