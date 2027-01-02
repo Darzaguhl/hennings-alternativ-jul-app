@@ -52,6 +52,18 @@ def _tell(event, users, lines, push_body, *, title="Endring i planen din", kind=
     return len(users)
 
 
+def tell_reply(feedback):
+    """A planner's answer to a volunteer's tilbakemelding."""
+    lines = [
+        f"Du skrev om {feedback.shift.title} ({when(feedback.shift)}): «{feedback.message}»",
+        f"Svar: {feedback.reply}",
+    ]
+    return _tell(
+        feedback.event, _told(pk=feedback.user_id), lines, feedback.reply,
+        title="Svar på tilbakemeldingen din", kind="reply",
+    )
+
+
 def _meal(vakt):
     note = f" · {vakt['meal_note']}" if vakt["meal_note"] else ""
     return f"matpause {vakt['meal_start']:%H:%M}–{vakt['meal_end']:%H:%M}{note}"

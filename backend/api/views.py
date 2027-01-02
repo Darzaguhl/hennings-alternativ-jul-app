@@ -1084,6 +1084,20 @@ class UserViewSet(viewsets.ModelViewSet):
             }
         )
 
+    @action(detail=True, methods=["get"], url_path="feedback")
+    def feedback(self, request, pk=None):
+        """What this volunteer has written about their placements, newest first, for their profile: for eier,
+        admin and koordinator, and only from arrangements they are that on."""
+        events = Event.objects.filter(
+            memberships__user=request.user, memberships__role__in=Membership.RUNNING_ROLES, is_rehearsal=False
+        )
+        if not events:
+            return Response({"detail": "Bare eier, admin og koordinator kan se dette."}, status=status.HTTP_403_FORBIDDEN)
+        items = PlacementFeedback.objects.filter(user=self.get_object(), event__in=events).select_related(
+            "event", "user", "shift", "oppgave_slot__skill", "replied_by"
+        ).order_by("-created_at")
+        return Response({"items": [feedback_module.as_dict(item) for item in items]})
+
     @action(detail=False, methods=["get"], url_path="me/messages")
     def my_messages(self, request):
         """«Beskjeder»: the newest messages sent to the signed-in person. Only one's own."""
@@ -2101,6 +2115,19 @@ class EventViewSet(viewsets.ModelViewSet):
         if new_status not in (PlacementFeedback.STATUS_NEW, PlacementFeedback.STATUS_HANDLED, PlacementFeedback.STATUS_DISMISSED):
             return Response({"detail": "Ugyldig status."}, status=status.HTTP_400_BAD_REQUEST)
         feedback_module.handle(item, request.user, new_status, request.data.get("note"))
+        return Response(feedback_module.as_dict(item))
+
+    @action(detail=True, methods=["post"], url_path=r"feedback/(?P<feedback_id>[0-9]+)/reply")
+    def reply_feedback(self, request, pk=None, feedback_id=None):
+        """POST {message}: answer the volunteer, once. They get it by e-mail and in «Beskjeder», and the
+        feedback is marked as dealt with. Whoever may read it may do this."""
+        event = self.get_object()
+        if not _can_view_pool(event, request.user):
+            return Response({"detail": "Only staff or an oppgave leader can do this."}, status=status.HTTP_403_FORBIDDEN)
+        item = get_object_or_404(feedback_module.visible_to(event, request.user).distinct(), pk=feedback_id)
+        problem = feedback_module.reply(item, request.user, request.data.get("message"))
+        if problem:
+            return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
         return Response(feedback_module.as_dict(item))
 
     @action(detail=True, methods=["get", "put"], url_path="ai")

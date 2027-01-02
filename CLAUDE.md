@@ -257,6 +257,11 @@ the admin dashboard.
   readable by anyone with a link, so it is kept off the unauthenticated `public_skills`
   catalogue (`PublicSkillSerializer`): never add it there, and never put contact details in it.
 
+- **Answering a tilbakemelding (`feedback.reply`).** Whoever may read one may answer it, once; the answer goes
+  by e-mail and to «Beskjeder» (`notices.tell_reply`) and marks it handled. `handled_note` stays internal. The
+  volunteer's profile shows what they have written (`GET /api/users/{id}/feedback/`) to eier, admin and
+  koordinator. Save a `PlacementFeedback` with `update_fields`, so a late AI sorting cannot wipe an answer.
+
 - **Arbeidspakker (`api/work.py`, `WorkPackage`, `WorkTask`).** A practical job that is part of the vakter
   (rigging, setting up, taking down), done by the volunteers on one oppgave and led by its leader. It can
   **span several vakter** (`shifts` is many-to-many; carrying one over is adding a vakt) and points at the

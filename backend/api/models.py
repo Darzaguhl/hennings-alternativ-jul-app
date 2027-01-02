@@ -871,6 +871,10 @@ class PlacementFeedback(models.Model):
     handled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     handled_at = models.DateTimeField(null=True, blank=True)
     handled_note = models.CharField(max_length=300, blank=True)
+    # The answer sent back to the volunteer, once. `handled_note` is for the planners only.
+    reply = models.TextField(max_length=500, blank=True)
+    replied_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    replied_at = models.DateTimeField(null=True, blank=True)
     ai_status = models.CharField(max_length=10, choices=AI_CHOICES, default=AI_PENDING)
     ai_category = models.CharField(max_length=20, blank=True)
     ai_urgency = models.CharField(max_length=10, blank=True)
